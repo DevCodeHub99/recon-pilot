@@ -44,13 +44,13 @@ export const App: React.FC = () => {
 
   // Core data states
   const [orders, setOrders] = useState<SettlementRecord[]>([]);
-  const [skuCosts, setSkuCosts] = useState<Record<string, number>>({});
+  const [skuCosts, setSkuCosts] = useState<Record<string, any>>({});
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
   // Modal audit state
   const [auditOrder, setAuditOrder] = useState<ReconciledOrder | null>(null);
 
-  // Initial load from IndexedDB
+  // Load initial data from IndexedDB or seed file
   useEffect(() => {
     async function init() {
       try {
@@ -91,8 +91,13 @@ export const App: React.FC = () => {
   }, [reconciledOrders]);
 
   const skuMetrics = useMemo(() => {
-    return aggregateSkuMetrics(reconciledOrders, skuCosts, settings.defaultLandedCost);
-  }, [reconciledOrders, skuCosts, settings.defaultLandedCost]);
+    return aggregateSkuMetrics(
+      reconciledOrders,
+      skuCosts,
+      settings.defaultLandedCost,
+      settings.defaultGstRate || 0.18
+    );
+  }, [reconciledOrders, skuCosts, settings.defaultLandedCost, settings.defaultGstRate]);
 
   // Filtered orders when global search query is entered in header
   const searchedOrders = useMemo(() => {
@@ -116,13 +121,26 @@ export const App: React.FC = () => {
     saveStoredSettings(updatedSettings);
   };
 
-  const handleUpdateSkuCost = (sku: string, cost: number) => {
-    const updated = { ...skuCosts, [sku]: cost };
+  const handleUpdateSkuCost = (sku: string, cost: number, gstRate?: number) => {
+    const existing = skuCosts[sku];
+    let newEntry: any = cost;
+    if (gstRate !== undefined) {
+      newEntry = {
+        landedCost: cost,
+        gstRate
+      };
+    } else if (existing && typeof existing === 'object') {
+      newEntry = {
+        ...existing,
+        landedCost: cost
+      };
+    }
+    const updated = { ...skuCosts, [sku]: newEntry };
     setSkuCosts(updated);
     saveStoredSkuCosts(updated);
   };
 
-  const handleBulkUpdateCosts = (updatedCosts: Record<string, number>) => {
+  const handleBulkUpdateCosts = (updatedCosts: Record<string, any>) => {
     setSkuCosts(updatedCosts);
     saveStoredSkuCosts(updatedCosts);
   };

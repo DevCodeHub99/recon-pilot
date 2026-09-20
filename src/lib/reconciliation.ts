@@ -11,6 +11,8 @@ import {
 export const DEFAULT_SETTINGS: AppSettings = {
   discrepancyThreshold: 0.50, // ₹0.50 tolerance
   defaultLandedCost: 65,     // default landed cost per unit in ₹
+  defaultGstRate: 0.18,      // 18% standard GST rate
+  profitMode: 'accounting',  // default 'accounting' (True GST-Adjusted Profit)
   includeGstInExpected: false,
   includeCollectionFeeInExpected: false,
   theme: 'dark'
@@ -18,12 +20,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 /**
  * Reconcile a list of raw settlement records with SKU landed costs & settings.
+ * Computes both:
+ * 1. Cashflow Net Profit = Actual Payout - COGS
+ * 2. True Accounting Net Profit (OMS Guru Formula):
+ *    Settlement Amount - COG - Tax On Invoice + TCS On Invoice + Tax On Channel Fee - Expenses + Incomes
  */
 export function reconcileOrders(
   records: SettlementRecord[],
-  skuCosts: Record<string, number>,
+  skuCosts: Record<string, any> = {},
   settings: AppSettings = DEFAULT_SETTINGS
 ): ReconciledOrder[] {
+  const defaultGstRate = settings.defaultGstRate !== undefined ? settings.defaultGstRate : 0.18;
+  const defaultLandedCost = settings.defaultLandedCost !== undefined ? settings.defaultLandedCost : 65;
+
   return records.map((record) => {
     const saleAmount = record.saleAmount || 0;
     const comm = Math.abs(record.commission || 0);
@@ -33,7 +42,7 @@ export function reconcileOrders(
     const gstMp = Math.abs(record.gstOnMpFee || 0);
     const refund = record.refund || 0; // negative or 0
 
-    // Core formula: Expected Payout = Customer Paid - Commission - Shipping Fee - Fixed Fee
+    // Expected Payout = Customer Paid - Commission - Shipping Fee - Fixed Fee
     let expectedPayout = saleAmount - comm - ship - fixed;
 
     if (settings.includeCollectionFeeInExpected) {
@@ -58,22 +67,54 @@ export function reconcileOrders(
       discrepancyStatus = 'OVERPAID';
     }
 
-    // Landed cost lookup: exact match or default
-    const landedCost =
-      skuCosts[record.sku] !== undefined
-        ? skuCosts[record.sku]
-        : settings.defaultLandedCost;
+    // Landed cost & GST rate lookup: support number or config object
+    let landedCost = defaultLandedCost;
+    let gstRate = defaultGstRate;
+
+    const costEntry = skuCosts[record.sku];
+    if (typeof costEntry === 'number') {
+      landedCost = costEntry;
+    } else if (costEntry && typeof costEntry === 'object') {
+      if (typeof costEntry.landedCost === 'number') landedCost = costEntry.landedCost;
+      if (typeof costEntry.gstRate === 'number') gstRate = costEntry.gstRate;
+    }
 
     const quantity = record.quantity > 0 ? record.quantity : 1;
     const cogs = Math.round(quantity * landedCost * 100) / 100;
-    const netProfit = Math.round((actualPayout - cogs) * 100) / 100;
 
+    // 1. Cashflow Net Profit
+    const netProfit = Math.round((actualPayout - cogs) * 100) / 100;
     let profitMarginPercent = 0;
     if (saleAmount > 0) {
       profitMarginPercent = Math.round((netProfit / saleAmount) * 1000) / 10;
     }
-
     const isLossMaking = netProfit < 0;
+
+    // 2. OMS Guru True GST-Adjusted Accounting Profit Formula:
+    // Profit = Settlement Amount - COG - Tax On Invoice + TCS On Invoice + Tax On Channel Fee - Expenses + Incomes
+    // Output GST liability on product invoice
+    const taxOnInvoice =
+      saleAmount > 0
+        ? Math.round((saleAmount - saleAmount / (1 + gstRate)) * 100) / 100
+        : 0;
+
+    // TCS (1% GST withheld at source, deposited to seller's GST cash ledger)
+    const tcsCredit = Math.round(Math.abs(record.tcs || 0) * 100) / 100;
+
+    // Tax on Channel Fees (18% GST charged on Flipkart fees, fully claimable as ITC in GSTR-2B)
+    const taxOnChannelFee = Math.round(Math.abs(record.gstOnMpFee || 0) * 100) / 100;
+
+    // True Accounting Profit
+    const accountingNetProfit = Math.round(
+      (actualPayout - cogs - taxOnInvoice + tcsCredit + taxOnChannelFee) * 100
+    ) / 100;
+
+    let accountingProfitMarginPercent = 0;
+    if (saleAmount > 0) {
+      accountingProfitMarginPercent =
+        Math.round((accountingNetProfit / saleAmount) * 1000) / 10;
+    }
+    const isAccountingLossMaking = accountingNetProfit < 0;
 
     // Determine reason for dispute / claim
     let claimReason = '';
@@ -101,13 +142,21 @@ export function reconcileOrders(
       netProfit,
       profitMarginPercent,
       isLossMaking,
-      claimReason
+      claimReason,
+      gstRate,
+      taxOnInvoice,
+      tcsCredit,
+      taxOnChannelFee,
+      accountingNetProfit,
+      accountingProfitMarginPercent,
+      isAccountingLossMaking
     };
   });
 }
 
 /**
- * Aggregate top-level metrics for dashboard
+ * Aggregate top-level metrics for dashboard with dual pipeline (Payment Received vs Expected Pending)
+ * matching OMS Guru specification.
  */
 export function calculateReconciliationSummary(orders: ReconciledOrder[]): ReconciliationSummary {
   let grossSales = 0;
@@ -119,6 +168,11 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
   let expectedPayout = 0;
   let netProfit = 0;
 
+  let totalTaxOnInvoice = 0;
+  let totalTcsCredit = 0;
+  let totalTaxOnChannelFee = 0;
+  let totalAccountingNetProfit = 0;
+
   let underpaidCount = 0;
   let underpaidAmount = 0;
   let overpaidCount = 0;
@@ -127,19 +181,47 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
 
   let lossMakingOrdersCount = 0;
   let lossMakingAmount = 0;
+  let accountingLossMakingOrdersCount = 0;
 
   let forwardOrders = 0;
   let returnOrders = 0;
 
+  // Dual Pipeline metrics (Payment Received vs Payment Pending / Not Received)
+  let settledOrdersCount = 0;
+  let settledCogsUnits = 0;
+  let settledSettlementAmount = 0;
+  let settledCogs = 0;
+  let settledTaxOnInvoice = 0;
+  let settledTcsCredit = 0;
+  let settledTaxOnChannelFee = 0;
+
+  let expectedOrdersCount = 0;
+  let expectedCogsUnits = 0;
+  let expectedSettlementAmount = 0;
+  let expectedCogs = 0;
+  let expectedTaxOnInvoice = 0;
+  let expectedTcsCredit = 0;
+  let expectedTaxOnChannelFee = 0;
+
   for (const order of orders) {
-    grossSales += order.saleAmount || 0;
+    const sale = order.saleAmount || 0;
+    const actual = order.bankSettlementValue || 0;
+    const exp = order.expectedPayout || 0;
+    const qty = order.quantity || 1;
+
+    grossSales += sale;
     totalMarketplaceFees += order.marketplaceFee || 0;
     totalTaxes += order.taxes || 0;
     totalRefunds += order.refund || 0;
     totalCogs += order.cogs || 0;
-    actualPayout += order.bankSettlementValue || 0;
-    expectedPayout += order.expectedPayout || 0;
+    actualPayout += actual;
+    expectedPayout += exp;
     netProfit += order.netProfit || 0;
+
+    totalTaxOnInvoice += order.taxOnInvoice || 0;
+    totalTcsCredit += order.tcsCredit || 0;
+    totalTaxOnChannelFee += order.taxOnChannelFee || 0;
+    totalAccountingNetProfit += order.accountingNetProfit || 0;
 
     if (order.returnType && order.returnType !== 'NA') {
       returnOrders++;
@@ -161,7 +243,54 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
       lossMakingOrdersCount++;
       lossMakingAmount += Math.abs(order.netProfit);
     }
+    if (order.isAccountingLossMaking) {
+      accountingLossMakingOrdersCount++;
+    }
+
+    // Dual Pipeline classification:
+    // If order has received positive bank settlement, it's a "Payment Received Unit".
+    // If payout is zero/negative (pending/held/shortfall), it belongs to "Payment Not Received Unit".
+    if (actual > 0) {
+      settledOrdersCount++;
+      settledCogsUnits += qty;
+      settledSettlementAmount += actual;
+      settledCogs += order.cogs || 0;
+      settledTaxOnInvoice += order.taxOnInvoice || 0;
+      settledTcsCredit += order.tcsCredit || 0;
+      settledTaxOnChannelFee += order.taxOnChannelFee || 0;
+    } else {
+      expectedOrdersCount++;
+      expectedCogsUnits += qty;
+      // For payment not received, expected settlement is the expected payout
+      expectedSettlementAmount += Math.max(0, exp);
+      expectedCogs += order.cogs || 0;
+      expectedTaxOnInvoice += order.taxOnInvoice || 0;
+      expectedTcsCredit += order.tcsCredit || 0;
+      expectedTaxOnChannelFee += order.taxOnChannelFee || 0;
+    }
   }
+
+  // If the dataset has 0 negative/zero payout records (e.g. 100% already settled file),
+  // populate Expected column with the full expected pipeline for comparison against actuals.
+  if (expectedOrdersCount === 0 && orders.length > 0) {
+    expectedOrdersCount = orders.length;
+    expectedCogsUnits = orders.reduce((sum, o) => sum + (o.quantity || 1), 0);
+    expectedSettlementAmount = expectedPayout;
+    expectedCogs = totalCogs;
+    expectedTaxOnInvoice = totalTaxOnInvoice;
+    expectedTcsCredit = totalTcsCredit;
+    expectedTaxOnChannelFee = totalTaxOnChannelFee;
+  }
+
+  const settledOrderProfit = Math.round(
+    (settledSettlementAmount - settledCogs - settledTaxOnInvoice + settledTcsCredit + settledTaxOnChannelFee) * 100
+  ) / 100;
+
+  const expectedOrderProfit = Math.round(
+    (expectedSettlementAmount - expectedCogs - expectedTaxOnInvoice + expectedTcsCredit + expectedTaxOnChannelFee) * 100
+  ) / 100;
+
+  const totalCombinedProfit = Math.round((settledOrderProfit + expectedOrderProfit) * 100) / 100;
 
   const totalOrders = orders.length;
   const totalDiscrepanciesCount = underpaidCount + overpaidCount;
@@ -172,6 +301,9 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
 
   const profitMarginPercent =
     grossSales > 0 ? Math.round((netProfit / grossSales) * 1000) / 10 : 0;
+
+  const accountingProfitMarginPercent =
+    grossSales > 0 ? Math.round((totalAccountingNetProfit / grossSales) * 1000) / 10 : 0;
 
   return {
     totalOrders,
@@ -194,17 +326,47 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
     reconciledCount,
     reconciliationRate,
     lossMakingOrdersCount,
-    lossMakingAmount: Math.round(lossMakingAmount * 100) / 100
+    lossMakingAmount: Math.round(lossMakingAmount * 100) / 100,
+
+    // True GST-Adjusted metrics
+    totalTaxOnInvoice: Math.round(totalTaxOnInvoice * 100) / 100,
+    totalTcsCredit: Math.round(totalTcsCredit * 100) / 100,
+    totalTaxOnChannelFee: Math.round(totalTaxOnChannelFee * 100) / 100,
+    totalAccountingNetProfit: Math.round(totalAccountingNetProfit * 100) / 100,
+    accountingProfitMarginPercent,
+    accountingLossMakingOrdersCount,
+
+    // Dual Pipeline breakdowns
+    settledOrdersCount,
+    settledCogsUnits,
+    settledSettlementAmount: Math.round(settledSettlementAmount * 100) / 100,
+    settledCogs: Math.round(settledCogs * 100) / 100,
+    settledTaxOnInvoice: Math.round(settledTaxOnInvoice * 100) / 100,
+    settledTcsCredit: Math.round(settledTcsCredit * 100) / 100,
+    settledTaxOnChannelFee: Math.round(settledTaxOnChannelFee * 100) / 100,
+    settledOrderProfit,
+
+    expectedOrdersCount,
+    expectedCogsUnits,
+    expectedSettlementAmount: Math.round(expectedSettlementAmount * 100) / 100,
+    expectedCogs: Math.round(expectedCogs * 100) / 100,
+    expectedTaxOnInvoice: Math.round(expectedTaxOnInvoice * 100) / 100,
+    expectedTcsCredit: Math.round(expectedTcsCredit * 100) / 100,
+    expectedTaxOnChannelFee: Math.round(expectedTaxOnChannelFee * 100) / 100,
+    expectedOrderProfit,
+
+    totalCombinedProfit
   };
 }
 
 /**
- * Aggregate SKU performance metrics
+ * Aggregate SKU performance metrics with both Cashflow and True Accounting Profit
  */
 export function aggregateSkuMetrics(
   orders: ReconciledOrder[],
-  skuCosts: Record<string, number>,
-  defaultCost: number = 65
+  skuCosts: Record<string, any> = {},
+  defaultCost: number = 65,
+  defaultGstRate: number = 0.18
 ): SkuMetric[] {
   const map = new Map<string, {
     category: string;
@@ -222,10 +384,29 @@ export function aggregateSkuMetrics(
     actualPayout: number;
     netProfit: number;
     lossMakingOrdersCount: number;
+    taxOnInvoice: number;
+    tcsCredit: number;
+    taxOnChannelFee: number;
+    accountingNetProfit: number;
+    accountingLossMakingOrdersCount: number;
+    gstRate: number;
+    landedCostPerUnit: number;
   }>();
 
   for (const o of orders) {
     const sku = o.sku || 'UNKNOWN-SKU';
+    
+    // Resolve cost and GST for this SKU
+    let landedCost = defaultCost;
+    let gstRate = defaultGstRate;
+    const costEntry = skuCosts[sku];
+    if (typeof costEntry === 'number') {
+      landedCost = costEntry;
+    } else if (costEntry && typeof costEntry === 'object') {
+      if (typeof costEntry.landedCost === 'number') landedCost = costEntry.landedCost;
+      if (typeof costEntry.gstRate === 'number') gstRate = costEntry.gstRate;
+    }
+
     const curr = map.get(sku) || {
       category: o.category || 'General',
       unitsSold: 0,
@@ -241,7 +422,14 @@ export function aggregateSkuMetrics(
       totalCogs: 0,
       actualPayout: 0,
       netProfit: 0,
-      lossMakingOrdersCount: 0
+      lossMakingOrdersCount: 0,
+      taxOnInvoice: 0,
+      tcsCredit: 0,
+      taxOnChannelFee: 0,
+      accountingNetProfit: 0,
+      accountingLossMakingOrdersCount: 0,
+      gstRate,
+      landedCostPerUnit: landedCost
     };
 
     const isReturn = o.returnType && o.returnType !== 'NA';
@@ -263,8 +451,16 @@ export function aggregateSkuMetrics(
     curr.actualPayout += o.bankSettlementValue || 0;
     curr.netProfit += o.netProfit || 0;
 
+    curr.taxOnInvoice += o.taxOnInvoice || 0;
+    curr.tcsCredit += o.tcsCredit || 0;
+    curr.taxOnChannelFee += o.taxOnChannelFee || 0;
+    curr.accountingNetProfit += o.accountingNetProfit || 0;
+
     if (o.isLossMaking) {
       curr.lossMakingOrdersCount++;
+    }
+    if (o.isAccountingLossMaking) {
+      curr.accountingLossMakingOrdersCount++;
     }
 
     map.set(sku, curr);
@@ -272,12 +468,14 @@ export function aggregateSkuMetrics(
 
   const results: SkuMetric[] = [];
   for (const [sku, d] of map.entries()) {
-    const landedCostPerUnit =
-      skuCosts[sku] !== undefined ? skuCosts[sku] : defaultCost;
-
     const profitMargin =
       d.grossSales > 0
         ? Math.round((d.netProfit / d.grossSales) * 1000) / 10
+        : 0;
+
+    const accountingProfitMargin =
+      d.grossSales > 0
+        ? Math.round((d.accountingNetProfit / d.grossSales) * 1000) / 10
         : 0;
 
     results.push({
@@ -293,16 +491,26 @@ export function aggregateSkuMetrics(
       reverseShippingFee: Math.round(d.reverseShippingFee * 100) / 100,
       taxes: Math.round(d.taxes * 100) / 100,
       refunds: Math.round(d.refunds * 100) / 100,
-      landedCostPerUnit,
+      landedCostPerUnit: d.landedCostPerUnit,
       totalCogs: Math.round(d.totalCogs * 100) / 100,
       actualPayout: Math.round(d.actualPayout * 100) / 100,
       netProfit: Math.round(d.netProfit * 100) / 100,
       profitMargin,
       lossMakingOrdersCount: d.lossMakingOrdersCount,
-      isLossMaking: d.netProfit < 0
+      isLossMaking: d.netProfit < 0,
+
+      // True accounting profit metrics
+      gstRate: d.gstRate,
+      taxOnInvoice: Math.round(d.taxOnInvoice * 100) / 100,
+      tcsCredit: Math.round(d.tcsCredit * 100) / 100,
+      taxOnChannelFee: Math.round(d.taxOnChannelFee * 100) / 100,
+      accountingNetProfit: Math.round(d.accountingNetProfit * 100) / 100,
+      accountingProfitMargin,
+      isAccountingLossMaking: d.accountingNetProfit < 0
     });
   }
 
   // Sort descending by Gross Sales by default
   return results.sort((a, b) => b.grossSales - a.grossSales);
 }
+

@@ -31,6 +31,8 @@ import {
 } from 'recharts';
 import { NavRoute } from '../layout/Sidebar';
 
+import { ProfitBreakupCard } from './ProfitBreakupCard';
+
 interface DashboardViewProps {
   orders: ReconciledOrder[];
   summary: ReconciliationSummary;
@@ -46,6 +48,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSelectOrder,
   onNavigate
 }) => {
+  const [profitMode, setProfitMode] = React.useState<'accounting' | 'cashflow'>('accounting');
+
   // Aggregate daily trend for chart
   const dailyTrendData = useMemo(() => {
     const map = new Map<string, { date: string; sales: number; payout: number; fees: number }>();
@@ -102,8 +106,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .slice(0, 6);
   }, [orders]);
 
+  const activeProfit = profitMode === 'accounting' ? summary.totalAccountingNetProfit : summary.netProfit;
+  const activeMargin = profitMode === 'accounting' ? summary.accountingProfitMarginPercent : summary.profitMarginPercent;
+
   return (
     <div className="dashboard-view">
+      {/* Profit Mode Switcher Banner */}
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '12px',
+        padding: '12px 18px',
+        background: 'var(--bg-card)',
+        border: '1px solid var(--border-color)',
+        borderRadius: '10px',
+        marginBottom: '20px'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <span style={{ fontSize: '1.2rem' }}>📊</span>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+              Profit Calculation Standard
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              {profitMode === 'accounting'
+                ? 'OMS Guru Standard: Settlement - COGS - Output GST + TCS + ITC on Fees'
+                : 'Simple Cashflow: Bank Settlement Payout - Landed Product COGS'}
+            </div>
+          </div>
+        </div>
+
+        <div className="btn-group" style={{ display: 'flex', gap: '4px', background: 'var(--bg-subtle)', padding: '3px', borderRadius: '8px' }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${profitMode === 'accounting' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setProfitMode('accounting')}
+            style={{ fontSize: '0.8rem', padding: '5px 12px' }}
+          >
+            ⚖️ True Accounting (GST/ITC)
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${profitMode === 'cashflow' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setProfitMode('cashflow')}
+            style={{ fontSize: '0.8rem', padding: '5px 12px' }}
+          >
+            💵 Cashflow (Bank - COGS)
+          </button>
+        </div>
+      </div>
+
       {/* Interactive KPI Cards Row - Clickable direct to flows */}
       <section className="metrics-grid">
         <MetricCard
@@ -143,13 +197,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         />
 
         <MetricCard
-          label="Net Profit"
-          value={formatINR(summary.netProfit, { compact: true })}
+          label={profitMode === 'accounting' ? "True Net Profit" : "Cashflow Net Profit"}
+          value={formatINR(activeProfit, { compact: true })}
           icon={TrendingUp}
-          accentColor={summary.netProfit >= 0 ? 'success' : 'danger'}
-          badgeText={formatPercent(summary.profitMarginPercent)}
-          badgeType={summary.netProfit >= 0 ? 'success' : 'danger'}
-          subtext={<span>Click to view SKU margins</span>}
+          accentColor={activeProfit >= 0 ? 'success' : 'danger'}
+          badgeText={formatPercent(activeMargin)}
+          badgeType={activeProfit >= 0 ? 'success' : 'danger'}
+          subtext={
+            <span>
+              {profitMode === 'accounting'
+                ? 'GST & ITC Adjusted (OMS Standard)'
+                : 'Bank Settlement − Landed COGS'}
+            </span>
+          }
           onClick={() => onNavigate('analytics')}
         />
 
@@ -164,6 +224,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           onClick={() => onNavigate('discrepancy', { tab: 'UNDERPAID' })}
         />
       </section>
+
+      {/* OMS Guru Profit Calculation Breakup Table */}
+      <ProfitBreakupCard summary={summary} />
+
 
       {/* Charts Row */}
       <section className="charts-grid">

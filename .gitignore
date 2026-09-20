@@ -27,3 +27,8 @@ dist-ssr
 *.xlsx
 *.xls
 *.csv
+
+# Media & uploaded images
+*.jpeg
+*.jpg
+*.png

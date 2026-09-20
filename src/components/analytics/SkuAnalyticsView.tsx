@@ -27,13 +27,14 @@ export const SkuAnalyticsView: React.FC<SkuAnalyticsViewProps> = ({
   onNavigateToCosting
 }) => {
   const [search, setSearch] = useState('');
+  const [profitMode, setProfitMode] = useState<'accounting' | 'cashflow'>('accounting');
   const [filterType, setFilterType] = useState<'ALL' | 'PROFITABLE' | 'LOSS_MAKING'>('ALL');
   const [sortField, setSortField] = useState<SortField>('grossSales');
   const [sortAsc, setSortAsc] = useState(false);
 
   const lossMakingCount = useMemo(
-    () => skuMetrics.filter((s) => s.isLossMaking).length,
-    [skuMetrics]
+    () => skuMetrics.filter((s) => (profitMode === 'accounting' ? s.isAccountingLossMaking : s.isLossMaking)).length,
+    [skuMetrics, profitMode]
   );
   const profitableCount = skuMetrics.length - lossMakingCount;
 
@@ -43,16 +44,30 @@ export const SkuAnalyticsView: React.FC<SkuAnalyticsViewProps> = ({
         const matchesSearch = item.sku.toLowerCase().includes(search.toLowerCase());
         if (!matchesSearch) return false;
 
-        if (filterType === 'PROFITABLE') return item.netProfit >= 0;
-        if (filterType === 'LOSS_MAKING') return item.netProfit < 0;
+        const isProfitable = profitMode === 'accounting' ? !item.isAccountingLossMaking : !item.isLossMaking;
+
+        if (filterType === 'PROFITABLE') return isProfitable;
+        if (filterType === 'LOSS_MAKING') return !isProfitable;
         return true;
       })
       .sort((a, b) => {
-        const valA = a[sortField];
-        const valB = b[sortField];
+        let valA: number;
+        let valB: number;
+
+        if (sortField === 'netProfit') {
+          valA = profitMode === 'accounting' ? a.accountingNetProfit : a.netProfit;
+          valB = profitMode === 'accounting' ? b.accountingNetProfit : b.netProfit;
+        } else if (sortField === 'profitMargin') {
+          valA = profitMode === 'accounting' ? a.accountingProfitMargin : a.profitMargin;
+          valB = profitMode === 'accounting' ? b.accountingProfitMargin : b.profitMargin;
+        } else {
+          valA = a[sortField];
+          valB = b[sortField];
+        }
+
         return sortAsc ? valA - valB : valB - valA;
       });
-  }, [skuMetrics, search, filterType, sortField, sortAsc]);
+  }, [skuMetrics, search, filterType, sortField, sortAsc, profitMode]);
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -65,6 +80,53 @@ export const SkuAnalyticsView: React.FC<SkuAnalyticsViewProps> = ({
 
   return (
     <div className="sku-analytics-view">
+      {/* Top Banner with Profit Mode Switcher */}
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '12px',
+        padding: '12px 18px',
+        background: 'var(--bg-card)',
+        border: '1px solid var(--border-color)',
+        borderRadius: '10px',
+        marginBottom: '20px'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <span style={{ fontSize: '1.2rem' }}>⚖️</span>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+              Profit Calculation Mode
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              {profitMode === 'accounting'
+                ? 'OMS Guru Standard: Deducting Output GST, crediting TCS & ITC on marketplace fees'
+                : 'Simple Cashflow: Bank Settlement Payout − Landed COGS'}
+            </div>
+          </div>
+        </div>
+
+        <div className="btn-group" style={{ display: 'flex', gap: '4px', background: 'var(--bg-subtle)', padding: '3px', borderRadius: '8px' }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${profitMode === 'accounting' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setProfitMode('accounting')}
+            style={{ fontSize: '0.8rem', padding: '5px 12px' }}
+          >
+            ⚖️ True Accounting (GST/ITC)
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${profitMode === 'cashflow' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setProfitMode('cashflow')}
+            style={{ fontSize: '0.8rem', padding: '5px 12px' }}
+          >
+            💵 Cashflow (Bank - COGS)
+          </button>
+        </div>
+      </div>
+
       {/* Interactive Top Summary Cards */}
       <div className="metrics-grid">
         <MetricCard
@@ -181,7 +243,7 @@ export const SkuAnalyticsView: React.FC<SkuAnalyticsViewProps> = ({
                 <th className="text-right">Total COGS</th>
                 <th className="text-right">Bank Payout</th>
                 <th className="text-right sortable" onClick={() => toggleSort('netProfit')}>
-                  Net Profit <ArrowUpDown size={11} style={{ display: 'inline' }} />
+                  {profitMode === 'accounting' ? 'True Net Profit' : 'Cashflow Profit'} <ArrowUpDown size={11} style={{ display: 'inline' }} />
                 </th>
                 <th className="text-right sortable" onClick={() => toggleSort('profitMargin')} style={{ width: 80 }}>
                   Margin <ArrowUpDown size={11} style={{ display: 'inline' }} />
@@ -198,73 +260,74 @@ export const SkuAnalyticsView: React.FC<SkuAnalyticsViewProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredAndSorted.map((item) => (
-                  <tr
-                    key={item.sku}
-                    className={`clickable-row ${item.isLossMaking ? 'highlight-danger' : ''}`}
-                    onClick={() => onNavigateToCosting(item.sku)}
-                    title="Click to manage landed costs for this SKU in Costing Manager"
-                  >
-                    <td className="sku-cell">
-                      <div>{item.sku}</div>
-                      <div className="sku-sub">{item.category}</div>
-                    </td>
-                    <td className="text-right tabular-nums">{item.unitsSold}</td>
-                    <td
-                      className="text-right tabular-nums"
-                      style={{ color: item.unitsReturned > 0 ? 'var(--danger-text)' : 'inherit' }}
+                filteredAndSorted.map((item) => {
+                  const isLoss = profitMode === 'accounting' ? item.isAccountingLossMaking : item.isLossMaking;
+                  const displayProfit = profitMode === 'accounting' ? item.accountingNetProfit : item.netProfit;
+                  const displayMargin = profitMode === 'accounting' ? item.accountingProfitMargin : item.profitMargin;
+
+                  return (
+                    <tr
+                      key={item.sku}
+                      className={`clickable-row ${isLoss ? 'highlight-danger' : ''}`}
+                      onClick={() => onNavigateToCosting(item.sku)}
+                      title="Click to manage landed costs for this SKU in Costing Manager"
                     >
-                      {item.unitsReturned}
-                    </td>
-                    <td className="text-right tabular-nums" style={{ fontWeight: 600 }}>
-                      {formatINR(item.grossSales)}
-                    </td>
-                    <td className="text-right tabular-nums" style={{ color: 'var(--danger-text)' }}>
-                      {formatINR(item.totalMarketplaceFees)}
-                    </td>
-                    <td className="text-right tabular-nums" style={{ fontWeight: 500 }}>
-                      {formatINR(item.landedCostPerUnit)}
-                    </td>
-                    <td className="text-right tabular-nums">{formatINR(item.totalCogs)}</td>
-                    <td className="text-right tabular-nums" style={{ fontWeight: 600 }}>
-                      {formatINR(item.actualPayout)}
-                    </td>
-                    <td
-                      className="text-right tabular-nums"
-                      style={{
-                        fontWeight: 700,
-                        color: item.isLossMaking ? 'var(--danger-text)' : 'var(--success-text)'
-                      }}
-                    >
-                      {formatINR(item.netProfit, { showSign: true })}
-                    </td>
-                    <td
-                      className="text-right tabular-nums"
-                      style={{
-                        fontWeight: 600,
-                        color: item.isLossMaking ? 'var(--danger-text)' : 'var(--success-text)'
-                      }}
-                    >
-                      {formatPercent(item.profitMargin)}
-                    </td>
-                    <td>
-                      {item.isLossMaking ? (
-                        <span className="badge-tag danger">
-                          <AlertTriangle size={11} />
-                          <span>Loss</span>
+                      <td className="sku-cell">
+                        <div style={{ fontWeight: 600 }}>{item.sku}</div>
+                        <div className="sku-sub" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span>{item.category}</span>
+                          <span className="badge badge-secondary" style={{ fontSize: '0.68rem', padding: '1px 5px' }}>
+                            {Math.round(item.gstRate * 100)}% GST
+                          </span>
+                        </div>
+                      </td>
+                      <td className="text-right tabular-nums">{item.unitsSold}</td>
+                      <td
+                        className="text-right tabular-nums"
+                        style={{ color: item.unitsReturned > 0 ? 'var(--danger-text)' : 'inherit' }}
+                      >
+                        {item.unitsReturned}
+                      </td>
+                      <td className="text-right tabular-nums" style={{ fontWeight: 600 }}>
+                        {formatINR(item.grossSales)}
+                      </td>
+                      <td className="text-right tabular-nums" style={{ color: 'var(--danger-text)' }}>
+                        -{formatINR(Math.abs(item.totalMarketplaceFees))}
+                      </td>
+                      <td className="text-right tabular-nums">{formatINR(item.landedCostPerUnit)}</td>
+                      <td className="text-right tabular-nums">{formatINR(item.totalCogs)}</td>
+                      <td className="text-right tabular-nums" style={{ fontWeight: 600 }}>
+                        {formatINR(item.actualPayout)}
+                      </td>
+                      <td
+                        className="text-right tabular-nums"
+                        style={{
+                          fontWeight: 700,
+                          color: isLoss ? 'var(--danger-text)' : 'var(--success-text)'
+                        }}
+                      >
+                        {formatINR(displayProfit, { showSign: true })}
+                      </td>
+                      <td
+                        className="text-right tabular-nums"
+                        style={{
+                          fontWeight: 600,
+                          color: isLoss ? 'var(--danger-text)' : 'var(--success-text)'
+                        }}
+                      >
+                        {formatPercent(displayMargin)}
+                      </td>
+                      <td>
+                        <span className={`status-badge ${isLoss ? 'underpaid' : 'reconciled'}`}>
+                          {isLoss ? 'Loss Making' : 'Profitable'}
                         </span>
-                      ) : (
-                        <span className="badge-tag success">
-                          <CheckCircle2 size={11} />
-                          <span>Profit</span>
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      <ChevronRight size={14} className="row-action-indicator" />
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <ChevronRight size={14} className="row-action-indicator" />
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
