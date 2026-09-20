@@ -151,7 +151,7 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
       'Units Sold': s.unitsSold,
       'Gross Sales': s.grossSales,
       'Actual Payout': s.actualPayout,
-      'True Net Profit': s.accountingNetProfit
+      'True Net Profit': s.netProfit
     }));
 
     const ws = XLSX.utils.json_to_sheet(data);

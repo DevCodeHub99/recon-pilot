@@ -40,20 +40,24 @@ export interface ReconciledOrder extends SettlementRecord {
   discrepancyStatus: DiscrepancyStatus;
   landedCost: number;         // Landed cost per unit
   cogs: number;               // Quantity * LandedCost
-  netProfit: number;          // Actual Payout - COGS (Cashflow Net Profit)
-  profitMarginPercent: number;// (Net Profit / Sale Amount) * 100
-  isLossMaking: boolean;      // netProfit < 0
+
+  // Global Standard: True GST-Adjusted Net Profit (OMS Guru / UniReco / EasyReco standard)
+  // True Net Profit = Settlement Amount - COG - Tax On Invoice + TCS On Invoice + Tax On Channel Fee - Expenses + Incomes
+  netProfit: number;          // True Net Profit (SSOT)
+  profitMarginPercent: number;// (True Net Profit / Sale Amount) * 100
+  isLossMaking: boolean;      // True Net Profit < 0
   claimReason?: string;       // Root cause reason for underpayment claim
 
-  // OMS Guru True GST-Adjusted Profit Formula Fields:
-  // Profit = Settlement Amount - COG - Tax On Invoice + TCS On Invoice + Tax On Channel Fee - Expenses + Incomes
+  // Tax Breakdown Components
   gstRate: number;            // e.g. 0.18 for 18%
-  taxOnInvoice: number;       // Output GST liability on product invoice
+  taxOnInvoice: number;       // Output GST liability on product invoice (- deduction)
   tcsCredit: number;          // TCS deducted by MP, claimable in GST cash ledger (+ credit)
   taxOnChannelFee: number;    // GST charged on MP fees, claimable as Input Tax Credit (+ ITC)
-  accountingNetProfit: number;// True Accounting Profit: Settlement - COGS - TaxOnInvoice + TCS + TaxOnChannelFee
-  accountingProfitMarginPercent: number; // (accountingNetProfit / Sale Amount) * 100
-  isAccountingLossMaking: boolean;
+  netTaxImpact: number;       // Output GST - TCS - ITC (Net tax payable to Government)
+
+  // Secondary cashflow reference (for audit comparison)
+  cashflowProfit: number;     // Actual Payout - COGS
+  cashflowProfitMarginPercent: number;
 }
 
 export interface SkuCostConfig {
@@ -63,6 +67,8 @@ export interface SkuCostConfig {
   category?: string;
   updatedAt?: string;
 }
+
+export type MarginHealth = 'HEALTHY' | 'MODERATE' | 'THIN' | 'LOSS';
 
 export interface SkuMetric {
   sku: string;
@@ -80,19 +86,24 @@ export interface SkuMetric {
   landedCostPerUnit: number;
   totalCogs: number;
   actualPayout: number;
-  netProfit: number;          // Cashflow profit
-  profitMargin: number;
-  lossMakingOrdersCount: number;
-  isLossMaking: boolean;
 
-  // True accounting profit metrics
+  // Global Standard: True Net Profit
+  netProfit: number;          // True Net Profit after GST & ITC
+  profitMargin: number;       // Real margin percentage
+  isLossMaking: boolean;      // netProfit < 0
+  lossMakingOrdersCount: number;
+  marginHealth: MarginHealth;
+
+  // Tax & Accounting Breakdown
   gstRate: number;
-  taxOnInvoice: number;
-  tcsCredit: number;
-  taxOnChannelFee: number;
-  accountingNetProfit: number;
-  accountingProfitMargin: number;
-  isAccountingLossMaking: boolean;
+  taxOnInvoice: number;       // Output GST
+  tcsCredit: number;          // TCS credit
+  taxOnChannelFee: number;    // ITC credit
+  netTaxImpact: number;       // Output GST - TCS - ITC
+
+  // Secondary cashflow reference
+  cashflowProfit: number;     // Bank Settlement - COGS
+  cashflowProfitMargin: number;
 }
 
 export interface ReconciliationSummary {
@@ -106,8 +117,14 @@ export interface ReconciliationSummary {
   totalCogs: number;
   actualPayout: number;
   expectedPayout: number;
-  netProfit: number;          // Cashflow profit
-  profitMarginPercent: number;
+
+  // Global Standard: True Net Profit
+  netProfit: number;          // True Net Profit (SSOT)
+  profitMarginPercent: number;// True Profit Margin %
+  lossMakingOrdersCount: number;
+  lossMakingAmount: number;
+
+  // Discrepancy & Claims
   totalDiscrepanciesCount: number;
   underpaidCount: number;
   underpaidAmount: number;    // Absolute sum of underpaid gap
@@ -115,16 +132,16 @@ export interface ReconciliationSummary {
   overpaidAmount: number;
   reconciledCount: number;
   reconciliationRate: number; // percentage
-  lossMakingOrdersCount: number;
-  lossMakingAmount: number;
 
-  // True GST-Adjusted Accounting Profit (OMS Guru standard)
-  totalTaxOnInvoice: number;
-  totalTcsCredit: number;
-  totalTaxOnChannelFee: number;
-  totalAccountingNetProfit: number;
-  accountingProfitMarginPercent: number;
-  accountingLossMakingOrdersCount: number;
+  // Tax & Compliance Breakdown
+  totalTaxOnInvoice: number;  // Total Output GST
+  totalTcsCredit: number;     // Total TCS credit
+  totalTaxOnChannelFee: number; // Total ITC credit
+  netTaxImpact: number;       // Total Output GST - TCS - ITC (Real Tax Liability)
+
+  // Secondary cashflow reference
+  cashflowNetProfit: number;  // Bank Settlement - COGS
+  cashflowProfitMarginPercent: number;
 
   // Dual pipeline breakdowns (Payment Received vs Expected / Pending)
   settledOrdersCount: number;
@@ -148,6 +165,7 @@ export interface ReconciliationSummary {
   // Combined Total Profit (Net Profit + Expected Profit)
   totalCombinedProfit: number;
 }
+
 
 export interface ColumnMapping {
   orderId: string;

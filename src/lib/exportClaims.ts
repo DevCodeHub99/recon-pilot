@@ -42,7 +42,7 @@ export function exportClaimSheet(orders: ReconciledOrder[], format: 'xlsx' | 'cs
 }
 
 /**
- * Export complete reconciled orders
+ * Export complete reconciled orders with full tax & true profit breakdown
  */
 export function exportReconciledOrders(orders: ReconciledOrder[], format: 'xlsx' | 'csv' = 'xlsx') {
   const rows = orders.map((o) => ({
@@ -60,16 +60,21 @@ export function exportReconciledOrders(orders: ReconciledOrder[], format: 'xlsx'
     'Fixed Fee (Rs.)': o.fixedFee,
     'Shipping Fee (Rs.)': o.shippingFee,
     'Reverse Shipping Fee (Rs.)': o.reverseShippingFee,
-    'Taxes (Rs.)': o.taxes,
     'Refund (Rs.)': o.refund,
     'Expected Payout (Rs.)': o.expectedPayout,
-    'Actual Payout (Rs.)': o.bankSettlementValue,
-    'Gap (Rs.)': o.gap,
+    'Actual Bank Payout (Rs.)': o.bankSettlementValue,
+    'Payout Gap (Rs.)': o.gap,
     'Discrepancy Status': o.discrepancyStatus,
-    'Landed Cost (Rs.)': o.landedCost,
-    'COGS (Rs.)': o.cogs,
-    'Net Profit (Rs.)': o.netProfit,
-    'Profit Margin (%)': `${o.profitMarginPercent}%`
+    'Landed Cost Per Unit (Rs.)': o.landedCost,
+    'Total COGS (Rs.)': o.cogs,
+    'GST Slab (%)': `${Math.round(o.gstRate * 100)}%`,
+    'Output GST (Rs.)': o.taxOnInvoice,
+    'TCS Credit (Rs.)': o.tcsCredit,
+    'ITC on MP Fees (Rs.)': o.taxOnChannelFee,
+    'Net Tax Impact (Rs.)': o.netTaxImpact,
+    'True Net Profit (Rs.)': o.netProfit,
+    'Profit Margin (%)': `${o.profitMarginPercent}%`,
+    'Cashflow Profit (Rs.)': o.cashflowProfit
   }));
 
   const ws = XLSX.utils.json_to_sheet(rows);
@@ -81,7 +86,7 @@ export function exportReconciledOrders(orders: ReconciledOrder[], format: 'xlsx'
 }
 
 /**
- * Export SKU Profitability Analytics
+ * Export SKU Profitability Analytics with complete unit economics
  */
 export function exportSkuAnalytics(skus: SkuMetric[], format: 'xlsx' | 'csv' = 'xlsx') {
   const rows = skus.map((s) => ({
@@ -93,9 +98,16 @@ export function exportSkuAnalytics(skus: SkuMetric[], format: 'xlsx' | 'csv' = '
     'Flipkart Fees (Rs.)': s.totalMarketplaceFees,
     'Landed Cost Per Unit (Rs.)': s.landedCostPerUnit,
     'Total COGS (Rs.)': s.totalCogs,
-    'Actual Payout (Rs.)': s.actualPayout,
-    'Net Profit / Loss (Rs.)': s.netProfit,
+    'Actual Bank Payout (Rs.)': s.actualPayout,
+    'GST Slab (%)': `${Math.round(s.gstRate * 100)}%`,
+    'Output GST (Rs.)': s.taxOnInvoice,
+    'TCS Credit (Rs.)': s.tcsCredit,
+    'ITC on MP Fees (Rs.)': s.taxOnChannelFee,
+    'Net Tax Impact (Rs.)': s.netTaxImpact,
+    'True Net Profit (Rs.)': s.netProfit,
     'Profit Margin (%)': `${s.profitMargin}%`,
+    'Margin Health': s.marginHealth,
+    'Cashflow Payout Profit (Rs.)': s.cashflowProfit,
     'Loss-Making Orders': s.lossMakingOrdersCount,
     'Status': s.isLossMaking ? 'LOSS MAKING' : 'PROFITABLE'
   }));
@@ -107,3 +119,4 @@ export function exportSkuAnalytics(skus: SkuMetric[], format: 'xlsx' | 'csv' = '
   const timestamp = new Date().toISOString().split('T')[0];
   XLSX.writeFile(wb, `Flipkart_SKU_Profitability_${timestamp}.${format}`, { bookType: format });
 }
+

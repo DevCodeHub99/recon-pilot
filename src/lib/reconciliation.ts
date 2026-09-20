@@ -5,7 +5,8 @@ import {
   SkuMetric,
   ReconciliationSummary,
   AppSettings,
-  DiscrepancyStatus
+  DiscrepancyStatus,
+  MarginHealth
 } from '../types/settlement';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -82,17 +83,9 @@ export function reconcileOrders(
     const quantity = record.quantity > 0 ? record.quantity : 1;
     const cogs = Math.round(quantity * landedCost * 100) / 100;
 
-    // 1. Cashflow Net Profit
-    const netProfit = Math.round((actualPayout - cogs) * 100) / 100;
-    let profitMarginPercent = 0;
-    if (saleAmount > 0) {
-      profitMarginPercent = Math.round((netProfit / saleAmount) * 1000) / 10;
-    }
-    const isLossMaking = netProfit < 0;
-
-    // 2. OMS Guru True GST-Adjusted Accounting Profit Formula:
+    // Global Standard: True GST-Adjusted Accounting Profit Formula:
     // Profit = Settlement Amount - COG - Tax On Invoice + TCS On Invoice + Tax On Channel Fee - Expenses + Incomes
-    // Output GST liability on product invoice
+    // Output GST liability on product invoice (- deduction to Government)
     const taxOnInvoice =
       saleAmount > 0
         ? Math.round((saleAmount - saleAmount / (1 + gstRate)) * 100) / 100
@@ -104,17 +97,26 @@ export function reconcileOrders(
     // Tax on Channel Fees (18% GST charged on Flipkart fees, fully claimable as ITC in GSTR-2B)
     const taxOnChannelFee = Math.round(Math.abs(record.gstOnMpFee || 0) * 100) / 100;
 
-    // True Accounting Profit
-    const accountingNetProfit = Math.round(
+    // Net Tax Impact = Output GST - TCS - ITC (Real net cash tax payable to Government)
+    const netTaxImpact = Math.round((taxOnInvoice - tcsCredit - taxOnChannelFee) * 100) / 100;
+
+    // True Net Profit (Single Source of Truth)
+    const netProfit = Math.round(
       (actualPayout - cogs - taxOnInvoice + tcsCredit + taxOnChannelFee) * 100
     ) / 100;
 
-    let accountingProfitMarginPercent = 0;
+    let profitMarginPercent = 0;
     if (saleAmount > 0) {
-      accountingProfitMarginPercent =
-        Math.round((accountingNetProfit / saleAmount) * 1000) / 10;
+      profitMarginPercent = Math.round((netProfit / saleAmount) * 1000) / 10;
     }
-    const isAccountingLossMaking = accountingNetProfit < 0;
+    const isLossMaking = netProfit < 0;
+
+    // Secondary cashflow reference (Bank Settlement - COGS)
+    const cashflowProfit = Math.round((actualPayout - cogs) * 100) / 100;
+    let cashflowProfitMarginPercent = 0;
+    if (saleAmount > 0) {
+      cashflowProfitMarginPercent = Math.round((cashflowProfit / saleAmount) * 1000) / 10;
+    }
 
     // Determine reason for dispute / claim
     let claimReason = '';
@@ -147,16 +149,16 @@ export function reconcileOrders(
       taxOnInvoice,
       tcsCredit,
       taxOnChannelFee,
-      accountingNetProfit,
-      accountingProfitMarginPercent,
-      isAccountingLossMaking
+      netTaxImpact,
+      cashflowProfit,
+      cashflowProfitMarginPercent
     };
   });
 }
 
 /**
  * Aggregate top-level metrics for dashboard with dual pipeline (Payment Received vs Expected Pending)
- * matching OMS Guru specification.
+ * matching OMS Guru / UniReco / EasyReco specification.
  */
 export function calculateReconciliationSummary(orders: ReconciledOrder[]): ReconciliationSummary {
   let grossSales = 0;
@@ -167,11 +169,11 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
   let actualPayout = 0;
   let expectedPayout = 0;
   let netProfit = 0;
+  let cashflowNetProfit = 0;
 
   let totalTaxOnInvoice = 0;
   let totalTcsCredit = 0;
   let totalTaxOnChannelFee = 0;
-  let totalAccountingNetProfit = 0;
 
   let underpaidCount = 0;
   let underpaidAmount = 0;
@@ -181,7 +183,6 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
 
   let lossMakingOrdersCount = 0;
   let lossMakingAmount = 0;
-  let accountingLossMakingOrdersCount = 0;
 
   let forwardOrders = 0;
   let returnOrders = 0;
@@ -217,11 +218,11 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
     actualPayout += actual;
     expectedPayout += exp;
     netProfit += order.netProfit || 0;
+    cashflowNetProfit += order.cashflowProfit || 0;
 
     totalTaxOnInvoice += order.taxOnInvoice || 0;
     totalTcsCredit += order.tcsCredit || 0;
     totalTaxOnChannelFee += order.taxOnChannelFee || 0;
-    totalAccountingNetProfit += order.accountingNetProfit || 0;
 
     if (order.returnType && order.returnType !== 'NA') {
       returnOrders++;
@@ -242,9 +243,6 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
     if (order.isLossMaking) {
       lossMakingOrdersCount++;
       lossMakingAmount += Math.abs(order.netProfit);
-    }
-    if (order.isAccountingLossMaking) {
-      accountingLossMakingOrdersCount++;
     }
 
     // Dual Pipeline classification:
@@ -302,8 +300,10 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
   const profitMarginPercent =
     grossSales > 0 ? Math.round((netProfit / grossSales) * 1000) / 10 : 0;
 
-  const accountingProfitMarginPercent =
-    grossSales > 0 ? Math.round((totalAccountingNetProfit / grossSales) * 1000) / 10 : 0;
+  const cashflowProfitMarginPercent =
+    grossSales > 0 ? Math.round((cashflowNetProfit / grossSales) * 1000) / 10 : 0;
+
+  const netTaxImpact = Math.round((totalTaxOnInvoice - totalTcsCredit - totalTaxOnChannelFee) * 100) / 100;
 
   return {
     totalOrders,
@@ -316,8 +316,14 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
     totalCogs: Math.round(totalCogs * 100) / 100,
     actualPayout: Math.round(actualPayout * 100) / 100,
     expectedPayout: Math.round(expectedPayout * 100) / 100,
+
+    // Global Standard: True Net Profit
     netProfit: Math.round(netProfit * 100) / 100,
     profitMarginPercent,
+    lossMakingOrdersCount,
+    lossMakingAmount: Math.round(lossMakingAmount * 100) / 100,
+
+    // Discrepancies
     totalDiscrepanciesCount,
     underpaidCount,
     underpaidAmount: Math.round(underpaidAmount * 100) / 100,
@@ -325,16 +331,16 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
     overpaidAmount: Math.round(overpaidAmount * 100) / 100,
     reconciledCount,
     reconciliationRate,
-    lossMakingOrdersCount,
-    lossMakingAmount: Math.round(lossMakingAmount * 100) / 100,
 
-    // True GST-Adjusted metrics
+    // Tax & Compliance Breakdown
     totalTaxOnInvoice: Math.round(totalTaxOnInvoice * 100) / 100,
     totalTcsCredit: Math.round(totalTcsCredit * 100) / 100,
     totalTaxOnChannelFee: Math.round(totalTaxOnChannelFee * 100) / 100,
-    totalAccountingNetProfit: Math.round(totalAccountingNetProfit * 100) / 100,
-    accountingProfitMarginPercent,
-    accountingLossMakingOrdersCount,
+    netTaxImpact,
+
+    // Secondary cashflow reference
+    cashflowNetProfit: Math.round(cashflowNetProfit * 100) / 100,
+    cashflowProfitMarginPercent,
 
     // Dual Pipeline breakdowns
     settledOrdersCount,
@@ -360,7 +366,7 @@ export function calculateReconciliationSummary(orders: ReconciledOrder[]): Recon
 }
 
 /**
- * Aggregate SKU performance metrics with both Cashflow and True Accounting Profit
+ * Aggregate SKU performance metrics with True Accounting Profit as SSOT
  */
 export function aggregateSkuMetrics(
   orders: ReconciledOrder[],
@@ -383,12 +389,11 @@ export function aggregateSkuMetrics(
     totalCogs: number;
     actualPayout: number;
     netProfit: number;
+    cashflowProfit: number;
     lossMakingOrdersCount: number;
     taxOnInvoice: number;
     tcsCredit: number;
     taxOnChannelFee: number;
-    accountingNetProfit: number;
-    accountingLossMakingOrdersCount: number;
     gstRate: number;
     landedCostPerUnit: number;
   }>();
@@ -422,12 +427,11 @@ export function aggregateSkuMetrics(
       totalCogs: 0,
       actualPayout: 0,
       netProfit: 0,
+      cashflowProfit: 0,
       lossMakingOrdersCount: 0,
       taxOnInvoice: 0,
       tcsCredit: 0,
       taxOnChannelFee: 0,
-      accountingNetProfit: 0,
-      accountingLossMakingOrdersCount: 0,
       gstRate,
       landedCostPerUnit: landedCost
     };
@@ -449,18 +453,17 @@ export function aggregateSkuMetrics(
     curr.refunds += o.refund || 0;
     curr.totalCogs += o.cogs || 0;
     curr.actualPayout += o.bankSettlementValue || 0;
+
+    // True Net Profit
     curr.netProfit += o.netProfit || 0;
+    curr.cashflowProfit += o.cashflowProfit || 0;
 
     curr.taxOnInvoice += o.taxOnInvoice || 0;
     curr.tcsCredit += o.tcsCredit || 0;
     curr.taxOnChannelFee += o.taxOnChannelFee || 0;
-    curr.accountingNetProfit += o.accountingNetProfit || 0;
 
     if (o.isLossMaking) {
       curr.lossMakingOrdersCount++;
-    }
-    if (o.isAccountingLossMaking) {
-      curr.accountingLossMakingOrdersCount++;
     }
 
     map.set(sku, curr);
@@ -473,10 +476,21 @@ export function aggregateSkuMetrics(
         ? Math.round((d.netProfit / d.grossSales) * 1000) / 10
         : 0;
 
-    const accountingProfitMargin =
+    const cashflowProfitMargin =
       d.grossSales > 0
-        ? Math.round((d.accountingNetProfit / d.grossSales) * 1000) / 10
+        ? Math.round((d.cashflowProfit / d.grossSales) * 1000) / 10
         : 0;
+
+    const netTaxImpact = Math.round((d.taxOnInvoice - d.tcsCredit - d.taxOnChannelFee) * 100) / 100;
+
+    let marginHealth: MarginHealth = 'HEALTHY';
+    if (d.netProfit < 0) {
+      marginHealth = 'LOSS';
+    } else if (profitMargin < 5) {
+      marginHealth = 'THIN';
+    } else if (profitMargin < 15) {
+      marginHealth = 'MODERATE';
+    }
 
     results.push({
       sku,
@@ -494,23 +508,29 @@ export function aggregateSkuMetrics(
       landedCostPerUnit: d.landedCostPerUnit,
       totalCogs: Math.round(d.totalCogs * 100) / 100,
       actualPayout: Math.round(d.actualPayout * 100) / 100,
+
+      // Global Standard: True Net Profit
       netProfit: Math.round(d.netProfit * 100) / 100,
       profitMargin,
-      lossMakingOrdersCount: d.lossMakingOrdersCount,
       isLossMaking: d.netProfit < 0,
+      lossMakingOrdersCount: d.lossMakingOrdersCount,
+      marginHealth,
 
-      // True accounting profit metrics
+      // Tax & Compliance Breakdown
       gstRate: d.gstRate,
       taxOnInvoice: Math.round(d.taxOnInvoice * 100) / 100,
       tcsCredit: Math.round(d.tcsCredit * 100) / 100,
       taxOnChannelFee: Math.round(d.taxOnChannelFee * 100) / 100,
-      accountingNetProfit: Math.round(d.accountingNetProfit * 100) / 100,
-      accountingProfitMargin,
-      isAccountingLossMaking: d.accountingNetProfit < 0
+      netTaxImpact,
+
+      // Secondary cashflow reference
+      cashflowProfit: Math.round(d.cashflowProfit * 100) / 100,
+      cashflowProfitMargin
     });
   }
 
   // Sort descending by Gross Sales by default
   return results.sort((a, b) => b.grossSales - a.grossSales);
 }
+
 

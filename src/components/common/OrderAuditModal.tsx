@@ -309,28 +309,28 @@ Remarks: Please verify and credit the shortfall of ₹${Math.abs(order.gap).toFi
             <div
               className="breakdown-row total"
               style={{
-                backgroundColor: order.isAccountingLossMaking ? 'var(--danger-subtle)' : 'var(--success-subtle)',
-                color: order.isAccountingLossMaking ? 'var(--danger-text)' : 'var(--success-text)',
-                borderColor: order.isAccountingLossMaking ? 'rgba(239, 68, 68, 0.4)' : 'rgba(16, 185, 129, 0.4)'
+                backgroundColor: order.isLossMaking ? 'var(--danger-subtle)' : 'var(--success-subtle)',
+                color: order.isLossMaking ? 'var(--danger-text)' : 'var(--success-text)',
+                borderColor: order.isLossMaking ? 'rgba(239, 68, 68, 0.4)' : 'rgba(16, 185, 129, 0.4)'
               }}
             >
               <div>
                 <span style={{ fontWeight: 700 }}>
-                  = True Accounting Net Profit ({formatPercent(order.accountingProfitMarginPercent)} margin)
+                  = True Net Profit ({formatPercent(order.profitMarginPercent)} margin)
                 </span>
                 <span style={{ display: 'block', fontSize: 11, opacity: 0.85, fontWeight: 400 }}>
                   Settlement − COGS − Output GST + TCS + ITC on Fees
                 </span>
               </div>
               <span className="tabular-nums" style={{ fontSize: 16 }}>
-                {formatINR(order.accountingNetProfit, { showSign: true })}
+                {formatINR(order.netProfit, { showSign: true })}
               </span>
             </div>
 
             <div className="breakdown-row" style={{ backgroundColor: 'var(--bg-subtle)', fontSize: 12 }}>
-              <span style={{ color: 'var(--text-muted)' }}>Simple Cashflow Profit (Bank Settlement − Landed COGS):</span>
-              <span className="tabular-nums" style={{ fontWeight: 600, color: order.isLossMaking ? 'var(--danger-text)' : 'var(--text-primary)' }}>
-                {formatINR(order.netProfit, { showSign: true })} ({formatPercent(order.profitMarginPercent)})
+              <span style={{ color: 'var(--text-muted)' }}>Simple Cashflow Reference (Bank Settlement − Landed COGS):</span>
+              <span className="tabular-nums" style={{ fontWeight: 600, color: order.cashflowProfit < 0 ? 'var(--danger-text)' : 'var(--text-primary)' }}>
+                {formatINR(order.cashflowProfit, { showSign: true })} ({formatPercent(order.cashflowProfitMarginPercent)})
               </span>
             </div>
           </div>
