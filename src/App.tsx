@@ -316,6 +316,9 @@ export const App: React.FC = () => {
           {currentRoute === 'analytics' && (
             <SkuAnalyticsView
               skuMetrics={skuMetrics}
+              orders={searchedOrders}
+              onUpdateCost={handleUpdateSkuCost}
+              onSelectOrder={setAuditOrder}
               onNavigateToCosting={(sku) => {
                 if (sku) setSearchQuery(sku);
                 handleNavigate('costing');

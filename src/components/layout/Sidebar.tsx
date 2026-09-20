@@ -48,7 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'analytics' as NavRoute,
-      label: 'SKU Analytics',
+      label: 'SKU P&L & Management',
       icon: TrendingUp,
       badge: lossMakingCount > 0 ? `${lossMakingCount} loss` : null,
       badgeType: 'warning'
