@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { parseSettlementFile } from '../../lib/parser';
-import { SettlementRecord, ParseResult } from '../../types/settlement';
+import { SettlementRecord, ParseResult, AutoMappingSummary } from '../../types/settlement';
 import { formatINR } from '../../lib/formatters';
 import {
   UploadCloud,
@@ -16,20 +16,29 @@ import {
 } from 'lucide-react';
 
 interface SettlementUploadViewProps {
-  onImportSuccess: (records: SettlementRecord[], report: ParseResult) => void;
+  onImportSuccess: (records: SettlementRecord[], report: ParseResult, mode: 'REPLACE' | 'APPEND') => void;
   onResetDemo: () => void;
   currentRecordsCount: number;
+  masterCatalogCount?: number;
+  autoMappingSummary?: AutoMappingSummary | null;
+  onNavigateToCosting?: (filter?: string) => void;
+  onNavigateToDashboard?: () => void;
 }
 
 export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
   onImportSuccess,
   onResetDemo,
-  currentRecordsCount
+  currentRecordsCount,
+  masterCatalogCount = 0,
+  autoMappingSummary,
+  onNavigateToCosting,
+  onNavigateToDashboard
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [lastReport, setLastReport] = useState<ParseResult | null>(null);
+  const [importMode, setImportMode] = useState<'REPLACE' | 'APPEND'>('REPLACE');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -53,7 +62,7 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
     try {
       const report = await parseSettlementFile(file);
       setLastReport(report);
-      onImportSuccess(report.records, report);
+      onImportSuccess(report.records, report, importMode);
     } catch (err: any) {
       console.error(err);
       setParseError(err?.message || 'Failed to parse settlement file. Please verify the report format.');
@@ -78,8 +87,125 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
 
   return (
     <div className="settlement-upload-view">
+      {/* Auto-Mapping Intelligence Banner */}
+      {autoMappingSummary && (
+        <div
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--primary)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '20px 24px',
+            marginBottom: 24,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16,
+            boxShadow: '0 4px 20px -2px rgba(99, 102, 241, 0.15)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: '50%',
+                backgroundColor: 'var(--primary-subtle)',
+                color: 'var(--primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}
+            >
+              <CheckCircle2 size={24} />
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text-primary)' }}>
+                Auto-Mapped {autoMappingSummary.autoMappedCount.toLocaleString('en-IN')} of{' '}
+                {autoMappingSummary.totalSkusInReport.toLocaleString('en-IN')} SKUs (
+                {autoMappingSummary.autoMappedPercentage}%)
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
+                Landed costs and GST slabs were automatically linked from your persistent Master Catalog.
+                {autoMappingSummary.newSkusCount > 0 ? (
+                  <span style={{ color: 'var(--warning-text)', fontWeight: 600, marginLeft: 6 }}>
+                    • {autoMappingSummary.newSkusCount} new SKUs detected without custom cost.
+                  </span>
+                ) : (
+                  <span style={{ color: 'var(--success-text)', fontWeight: 600, marginLeft: 6 }}>
+                    • 100% of your products are mapped and ready!
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {autoMappingSummary.newSkusCount > 0 && onNavigateToCosting && (
+              <button
+                className="btn btn-primary"
+                onClick={() => onNavigateToCosting('UNCONFIGURED')}
+                style={{ fontSize: 13, padding: '8px 16px' }}
+              >
+                <Layers size={15} />
+                <span>Configure {autoMappingSummary.newSkusCount} New SKUs</span>
+              </button>
+            )}
+            {onNavigateToDashboard && (
+              <button
+                className="btn btn-secondary"
+                onClick={onNavigateToDashboard}
+                style={{ fontSize: 13, padding: '8px 16px' }}
+              >
+                <span>Go to Executive Dashboard</span>
+                <ArrowRight size={15} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Upload Box */}
       <div className="upload-card">
+        {/* Import Mode Selector */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+            padding: '12px 18px',
+            backgroundColor: 'var(--bg-subtle)',
+            borderRadius: 'var(--radius-md)',
+            border: '1px solid var(--border-subtle)'
+          }}
+        >
+          <div style={{ fontSize: 13, color: 'var(--text-primary)', fontWeight: 600 }}>
+            Upload Mode:
+          </div>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${importMode === 'REPLACE' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setImportMode('REPLACE')}
+              style={{ fontSize: 12 }}
+            >
+              Replace Current Data ({currentRecordsCount.toLocaleString('en-IN')} orders)
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${importMode === 'APPEND' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setImportMode('APPEND')}
+              style={{ fontSize: 12 }}
+            >
+              + Append &amp; Merge Months (Combine Data)
+            </button>
+          </div>
+        </div>
+
         <div
           className={`drop-zone ${isDragging ? 'dragging' : ''}`}
           onDragOver={(e) => {
@@ -107,8 +233,12 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
           </h3>
 
           <p className="drop-hint">
-            Drag &amp; drop your official Flipkart settlement report here, or click to browse. Supports
-            files up to 25 MB with automatic sheet &amp; multi-row header recognition.
+            Drag &amp; drop your official Flipkart settlement report here, or click to browse.
+            {masterCatalogCount > 0 && (
+              <strong style={{ display: 'block', color: 'var(--primary)', marginTop: 4 }}>
+                Your {masterCatalogCount.toLocaleString('en-IN')} saved SKU costs will auto-map instantly!
+              </strong>
+            )}
           </p>
 
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>

@@ -13,30 +13,38 @@ import {
   SettlementRecord,
   ReconciledOrder,
   AppSettings,
-  ParseResult
+  ParseResult,
+  DisputeClaimStatus,
+  AutoMappingSummary,
+  ImportMode
 } from './types/settlement';
 
 import {
   reconcileOrders,
   calculateReconciliationSummary,
   aggregateSkuMetrics,
+  analyzeAutoMapping,
   DEFAULT_SETTINGS
 } from './lib/reconciliation';
 
 import {
   loadStoredOrders,
   saveStoredOrders,
-  loadStoredSkuCosts,
-  saveStoredSkuCosts,
+  loadMasterSkuCatalog,
+  saveMasterSkuCatalog,
+  loadDisputeClaims,
+  saveDisputeClaims,
   loadStoredSettings,
   saveStoredSettings,
   resetToDemoDataset,
+  clearStoredOrdersOnly,
   clearAllStoredData
 } from './lib/storage';
 
 export const App: React.FC = () => {
   const [currentRoute, setCurrentRoute] = useState<NavRoute>('dashboard');
   const [discrepancyTab, setDiscrepancyTab] = useState<string>('ALL');
+  const [costingInitialFilter, setCostingInitialFilter] = useState<'ALL' | 'CONFIGURED' | 'UNCONFIGURED'>('ALL');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,7 +53,9 @@ export const App: React.FC = () => {
   // Core data states
   const [orders, setOrders] = useState<SettlementRecord[]>([]);
   const [skuCosts, setSkuCosts] = useState<Record<string, any>>({});
+  const [disputeClaims, setDisputeClaims] = useState<Record<string, DisputeClaimStatus>>({});
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [autoMappingSummary, setAutoMappingSummary] = useState<AutoMappingSummary | null>(null);
 
   // Modal audit state
   const [auditOrder, setAuditOrder] = useState<ReconciledOrder | null>(null);
@@ -54,15 +64,23 @@ export const App: React.FC = () => {
   useEffect(() => {
     async function init() {
       try {
-        const [savedOrders, savedCosts, savedSettings] = await Promise.all([
+        const [savedOrders, savedCatalog, savedClaims, savedSettings] = await Promise.all([
           loadStoredOrders(),
-          loadStoredSkuCosts(),
+          loadMasterSkuCatalog(),
+          loadDisputeClaims(),
           loadStoredSettings()
         ]);
 
         setOrders(savedOrders);
-        setSkuCosts(savedCosts);
+        setSkuCosts(savedCatalog);
+        setDisputeClaims(savedClaims);
         setSettings(savedSettings);
+
+        // Calculate auto-mapping summary for initial dataset
+        if (savedOrders.length > 0) {
+          const summary = analyzeAutoMapping(savedOrders, savedCatalog);
+          setAutoMappingSummary(summary);
+        }
 
         const currentTheme = savedSettings.theme === 'light' ? 'light' : 'dark';
         setTheme(currentTheme);
@@ -81,10 +99,10 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
-  // Memoized deterministic reconciliation calculations
+  // Memoized deterministic reconciliation calculations with Master SKU Catalog & Dispute Claims
   const reconciledOrders = useMemo(() => {
-    return reconcileOrders(orders, skuCosts, settings);
-  }, [orders, skuCosts, settings]);
+    return reconcileOrders(orders, skuCosts, settings, disputeClaims);
+  }, [orders, skuCosts, settings, disputeClaims]);
 
   const summary = useMemo(() => {
     return calculateReconciliationSummary(reconciledOrders);
@@ -123,32 +141,58 @@ export const App: React.FC = () => {
 
   const handleUpdateSkuCost = (sku: string, cost: number, gstRate?: number) => {
     const existing = skuCosts[sku];
-    let newEntry: any = cost;
-    if (gstRate !== undefined) {
-      newEntry = {
-        landedCost: cost,
-        gstRate
-      };
-    } else if (existing && typeof existing === 'object') {
-      newEntry = {
-        ...existing,
-        landedCost: cost
-      };
-    }
+    let newEntry: any = {
+      sku,
+      landedCost: cost,
+      gstRate: gstRate !== undefined ? gstRate : (existing?.gstRate !== undefined ? existing.gstRate : 0.18),
+      category: existing?.category,
+      updatedAt: new Date().toISOString(),
+      source: 'manual'
+    };
     const updated = { ...skuCosts, [sku]: newEntry };
     setSkuCosts(updated);
-    saveStoredSkuCosts(updated);
+    saveMasterSkuCatalog(updated);
   };
 
   const handleBulkUpdateCosts = (updatedCosts: Record<string, any>) => {
     setSkuCosts(updatedCosts);
-    saveStoredSkuCosts(updatedCosts);
+    saveMasterSkuCatalog(updatedCosts);
   };
 
-  const handleImportSuccess = (newRecords: SettlementRecord[], report: ParseResult) => {
-    setOrders(newRecords);
-    saveStoredOrders(newRecords);
-    setCurrentRoute('dashboard');
+  const handleUpdateDisputeStatus = (orderId: string, status: DisputeClaimStatus) => {
+    const next = { ...disputeClaims, [orderId]: status };
+    setDisputeClaims(next);
+    saveDisputeClaims(next);
+  };
+
+  const handleImportSuccess = (newRecords: SettlementRecord[], report: ParseResult, mode: 'REPLACE' | 'APPEND' = 'REPLACE') => {
+    let finalRecords: SettlementRecord[] = [];
+
+    if (mode === 'APPEND') {
+      // Deduplicate orders by orderId + orderItemId
+      const map = new Map<string, SettlementRecord>();
+      for (const o of orders) {
+        map.set(`${o.orderId}_${o.orderItemId}`, o);
+      }
+      for (const r of newRecords) {
+        map.set(`${r.orderId}_${r.orderItemId}`, r);
+      }
+      finalRecords = Array.from(map.values());
+    } else {
+      finalRecords = newRecords;
+    }
+
+    setOrders(finalRecords);
+    saveStoredOrders(finalRecords);
+
+    // Analyze auto-mapping against Master SKU Catalog
+    const mapping = analyzeAutoMapping(finalRecords, skuCosts);
+    setAutoMappingSummary(mapping);
+
+    // If new SKUs detected, stay on settlement view to let user review the banner, or jump to dashboard if all mapped
+    if (mapping.newSkusCount === 0) {
+      setCurrentRoute('dashboard');
+    }
   };
 
   const handleResetDemo = async () => {
@@ -156,15 +200,26 @@ export const App: React.FC = () => {
     const { orders: demoOrders, skuCosts: demoCosts } = await resetToDemoDataset();
     setOrders(demoOrders);
     setSkuCosts(demoCosts);
+    const mapping = analyzeAutoMapping(demoOrders, demoCosts);
+    setAutoMappingSummary(mapping);
     setIsLoading(false);
     alert('Attached Flipkart sample dataset reloaded successfully (1,250 transactions)!');
+  };
+
+  const handleClearOrdersOnly = async () => {
+    await clearStoredOrdersOnly();
+    setOrders([]);
+    setAutoMappingSummary(null);
+    alert('Settlement orders cleared. Your Master SKU Cost & Tax Catalog remains safely preserved in your browser!');
   };
 
   const handleClearData = async () => {
     await clearAllStoredData();
     setOrders([]);
     setSkuCosts({});
-    alert('All stored records cleared.');
+    setDisputeClaims({});
+    setAutoMappingSummary(null);
+    alert('All stored records and Master SKU Catalog cleared.');
   };
 
   const handleUpdateSettings = (newSettings: AppSettings) => {
@@ -172,9 +227,12 @@ export const App: React.FC = () => {
     saveStoredSettings(newSettings);
   };
 
-  const handleNavigate = (route: NavRoute, options?: { tab?: string }) => {
+  const handleNavigate = (route: NavRoute, options?: { tab?: string; costingFilter?: 'ALL' | 'CONFIGURED' | 'UNCONFIGURED' }) => {
     if (options?.tab) {
       setDiscrepancyTab(options.tab);
+    }
+    if (options?.costingFilter) {
+      setCostingInitialFilter(options.costingFilter);
     }
     setCurrentRoute(route);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -245,6 +303,13 @@ export const App: React.FC = () => {
               onImportSuccess={handleImportSuccess}
               onResetDemo={handleResetDemo}
               currentRecordsCount={orders.length}
+              masterCatalogCount={Object.keys(skuCosts).length}
+              autoMappingSummary={autoMappingSummary}
+              onNavigateToCosting={(filter) => {
+                if (filter) setCostingInitialFilter(filter as any);
+                handleNavigate('costing');
+              }}
+              onNavigateToDashboard={() => handleNavigate('dashboard')}
             />
           )}
 
@@ -265,6 +330,7 @@ export const App: React.FC = () => {
               onUpdateCost={handleUpdateSkuCost}
               onBulkUpdateCosts={handleBulkUpdateCosts}
               defaultCost={settings.defaultLandedCost}
+              initialFilter={costingInitialFilter}
             />
           )}
 
@@ -274,6 +340,7 @@ export const App: React.FC = () => {
               summary={summary}
               onSelectOrder={setAuditOrder}
               initialTab={discrepancyTab}
+              onUpdateDisputeStatus={handleUpdateDisputeStatus}
             />
           )}
 
@@ -282,6 +349,7 @@ export const App: React.FC = () => {
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
               onResetDemo={handleResetDemo}
+              onClearOrdersOnly={handleClearOrdersOnly}
               onClearData={handleClearData}
             />
           )}

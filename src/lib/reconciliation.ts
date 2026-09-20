@@ -6,7 +6,10 @@ import {
   ReconciliationSummary,
   AppSettings,
   DiscrepancyStatus,
-  MarginHealth
+  MarginHealth,
+  DisputeClaimStatus,
+  AutoMappingSummary,
+  MasterSkuCatalogEntry
 } from '../types/settlement';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -20,7 +23,44 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 /**
- * Reconcile a list of raw settlement records with SKU landed costs & settings.
+ * Analyze how many SKUs in the imported report are auto-mapped from the saved Master SKU Catalog
+ * vs newly detected SKUs that require custom landed costs.
+ */
+export function analyzeAutoMapping(
+  records: SettlementRecord[],
+  catalog: Record<string, any>
+): AutoMappingSummary {
+  const uniqueSkus = Array.from(new Set(records.map((r) => r.sku).filter(Boolean)));
+  const newSkusList: string[] = [];
+  let autoMappedCount = 0;
+
+  for (const sku of uniqueSkus) {
+    const entry = catalog[sku];
+    const hasCost = typeof entry === 'number' ? true : typeof entry?.landedCost === 'number';
+    if (hasCost) {
+      autoMappedCount++;
+    } else {
+      newSkusList.push(sku);
+    }
+  }
+
+  const totalSkusInReport = uniqueSkus.length;
+  const newSkusCount = newSkusList.length;
+  const autoMappedPercentage =
+    totalSkusInReport > 0 ? Math.round((autoMappedCount / totalSkusInReport) * 1000) / 10 : 100;
+
+  return {
+    totalSkusInReport,
+    autoMappedCount,
+    newSkusCount,
+    autoMappedPercentage,
+    newSkusList,
+    autoInferredCategoryCount: 0
+  };
+}
+
+/**
+ * Reconcile a list of raw settlement records with Master SKU Catalog & dispute claims.
  * Computes both:
  * 1. Cashflow Net Profit = Actual Payout - COGS
  * 2. True Accounting Net Profit (OMS Guru Formula):
@@ -29,10 +69,26 @@ export const DEFAULT_SETTINGS: AppSettings = {
 export function reconcileOrders(
   records: SettlementRecord[],
   skuCosts: Record<string, any> = {},
-  settings: AppSettings = DEFAULT_SETTINGS
+  settings: AppSettings = DEFAULT_SETTINGS,
+  disputeClaims: Record<string, DisputeClaimStatus> = {}
 ): ReconciledOrder[] {
   const defaultGstRate = settings.defaultGstRate !== undefined ? settings.defaultGstRate : 0.18;
   const defaultLandedCost = settings.defaultLandedCost !== undefined ? settings.defaultLandedCost : 65;
+
+  // Pre-calculate category averages from known catalog entries for smart auto-inference
+  const categoryAverages: Record<string, { totalCost: number; count: number; gstRate: number }> = {};
+  for (const [sku, entry] of Object.entries(skuCosts)) {
+    const cost = typeof entry === 'number' ? entry : entry?.landedCost;
+    const cat = typeof entry === 'object' ? entry?.category : undefined;
+    const gst = typeof entry === 'object' && entry?.gstRate !== undefined ? entry.gstRate : defaultGstRate;
+    if (typeof cost === 'number' && cat) {
+      if (!categoryAverages[cat]) {
+        categoryAverages[cat] = { totalCost: 0, count: 0, gstRate: gst };
+      }
+      categoryAverages[cat].totalCost += cost;
+      categoryAverages[cat].count += 1;
+    }
+  }
 
   return records.map((record) => {
     const saleAmount = record.saleAmount || 0;
@@ -68,16 +124,28 @@ export function reconcileOrders(
       discrepancyStatus = 'OVERPAID';
     }
 
-    // Landed cost & GST rate lookup: support number or config object
+    // Landed cost & GST rate lookup: Auto-map from Master SKU Catalog
     let landedCost = defaultLandedCost;
     let gstRate = defaultGstRate;
+    let isCustomCostConfigured = false;
+    let costSource: 'catalog' | 'default' | 'category_inferred' = 'default';
 
     const costEntry = skuCosts[record.sku];
     if (typeof costEntry === 'number') {
       landedCost = costEntry;
-    } else if (costEntry && typeof costEntry === 'object') {
-      if (typeof costEntry.landedCost === 'number') landedCost = costEntry.landedCost;
+      isCustomCostConfigured = true;
+      costSource = 'catalog';
+    } else if (costEntry && typeof costEntry === 'object' && typeof costEntry.landedCost === 'number') {
+      landedCost = costEntry.landedCost;
       if (typeof costEntry.gstRate === 'number') gstRate = costEntry.gstRate;
+      isCustomCostConfigured = true;
+      costSource = 'catalog';
+    } else if (record.category && categoryAverages[record.category]) {
+      // Smart category average inference
+      const catAvg = categoryAverages[record.category];
+      landedCost = Math.round((catAvg.totalCost / catAvg.count) * 100) / 100;
+      gstRate = catAvg.gstRate;
+      costSource = 'category_inferred';
     }
 
     const quantity = record.quantity > 0 ? record.quantity : 1;
@@ -118,6 +186,9 @@ export function reconcileOrders(
       cashflowProfitMarginPercent = Math.round((cashflowProfit / saleAmount) * 1000) / 10;
     }
 
+    // Dispute claim status (persisted across monthly imports)
+    const disputeStatus: DisputeClaimStatus = disputeClaims[record.orderId] || 'NEW';
+
     // Determine reason for dispute / claim
     let claimReason = '';
     if (discrepancyStatus === 'UNDERPAID') {
@@ -145,6 +216,9 @@ export function reconcileOrders(
       profitMarginPercent,
       isLossMaking,
       claimReason,
+      disputeStatus,
+      isCustomCostConfigured,
+      costSource,
       gstRate,
       taxOnInvoice,
       tcsCredit,
@@ -508,6 +582,10 @@ export function aggregateSkuMetrics(
       landedCostPerUnit: d.landedCostPerUnit,
       totalCogs: Math.round(d.totalCogs * 100) / 100,
       actualPayout: Math.round(d.actualPayout * 100) / 100,
+
+      // Catalog status
+      isConfiguredInCatalog: typeof skuCosts[sku] === 'number' || typeof skuCosts[sku]?.landedCost === 'number',
+      costSource: (typeof skuCosts[sku] === 'number' || typeof skuCosts[sku]?.landedCost === 'number') ? 'catalog' : 'default',
 
       // Global Standard: True Net Profit
       netProfit: Math.round(d.netProfit * 100) / 100,

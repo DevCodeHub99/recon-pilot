@@ -48,6 +48,15 @@ export interface ReconciledOrder extends SettlementRecord {
   isLossMaking: boolean;      // True Net Profit < 0
   claimReason?: string;       // Root cause reason for underpayment claim
 
+  // Dispute & Claim Tracking (Flipkart SPF Claims)
+  disputeStatus?: DisputeClaimStatus;
+  disputeTicketId?: string;
+  disputeNotes?: string;
+
+  // Cost Configuration Metadata
+  isCustomCostConfigured?: boolean;
+  costSource?: 'catalog' | 'default' | 'category_inferred';
+
   // Tax Breakdown Components
   gstRate: number;            // e.g. 0.18 for 18%
   taxOnInvoice: number;       // Output GST liability on product invoice (- deduction)
@@ -58,6 +67,28 @@ export interface ReconciledOrder extends SettlementRecord {
   // Secondary cashflow reference (for audit comparison)
   cashflowProfit: number;     // Actual Payout - COGS
   cashflowProfitMarginPercent: number;
+}
+
+export type DisputeClaimStatus = 'NEW' | 'CLAIM_RAISED' | 'UNDER_REVIEW' | 'RESOLVED';
+export type ImportMode = 'REPLACE' | 'APPEND';
+
+export interface MasterSkuCatalogEntry {
+  sku: string;
+  landedCost: number;
+  gstRate: number;
+  packagingCost?: number;
+  category?: string;
+  updatedAt: string;
+  source?: 'manual' | 'bulk_import' | 'auto_mapped' | 'category_inferred' | 'default';
+}
+
+export interface AutoMappingSummary {
+  totalSkusInReport: number;
+  autoMappedCount: number;
+  newSkusCount: number;
+  autoMappedPercentage: number;
+  newSkusList: string[];
+  autoInferredCategoryCount: number;
 }
 
 export interface SkuCostConfig {
@@ -86,6 +117,10 @@ export interface SkuMetric {
   landedCostPerUnit: number;
   totalCogs: number;
   actualPayout: number;
+
+  // Catalog status
+  isConfiguredInCatalog: boolean;
+  costSource: 'catalog' | 'default' | 'category_inferred';
 
   // Global Standard: True Net Profit
   netProfit: number;          // True Net Profit after GST & ITC

@@ -15,6 +15,7 @@ interface SettingsViewProps {
   settings: AppSettings;
   onUpdateSettings: (newSettings: AppSettings) => void;
   onResetDemo: () => void;
+  onClearOrdersOnly?: () => void;
   onClearData: () => void;
 }
 
@@ -22,6 +23,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   onUpdateSettings,
   onResetDemo,
+  onClearOrdersOnly,
   onClearData
 }) => {
   const [formData, setFormData] = useState<AppSettings>({ ...settings });
@@ -164,24 +166,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {onClearOrdersOnly && (
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <h4>Clear Settlement Orders Only (Preserves SKU Catalog)</h4>
+              <p>
+                Removes loaded settlement transactions so you can upload a fresh month. Your saved Master SKU Cost &amp; Tax Catalog ({settings.defaultLandedCost ? '2,100+ SKUs' : 'catalog'}) remains completely safe!
+              </p>
+            </div>
+            <div>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  if (confirm('Clear settlement transactions? Your saved SKU landed costs will NOT be deleted.')) {
+                    onClearOrdersOnly();
+                  }
+                }}
+              >
+                <Trash2 size={14} />
+                <span>Clear Orders Only</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="settings-row">
           <div className="settings-row-info">
-            <h4>Clear All Browser Cache &amp; Orders</h4>
+            <h4>Full Factory Reset</h4>
             <p>
-              Wipes out all imported settlement files and custom landed costs from your browser's IndexedDB.
+              Wipes out all imported settlement files, dispute statuses, and Master SKU catalog from your browser's IndexedDB.
             </p>
           </div>
           <div>
             <button
               className="btn btn-danger btn-sm"
               onClick={() => {
-                if (confirm('Are you sure you want to clear all imported records and reset storage?')) {
+                if (confirm('Are you sure you want to perform a full reset? This will wipe your orders and Master SKU catalog.')) {
                   onClearData();
                 }
               }}
             >
               <Trash2 size={14} />
-              <span>Clear All Data</span>
+              <span>Full Factory Reset</span>
             </button>
           </div>
         </div>

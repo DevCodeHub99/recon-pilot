@@ -23,6 +23,7 @@ export function exportClaimSheet(orders: ReconciledOrder[], format: 'xlsx' | 'cs
       'Flipkart Actual Payout (Rs.)': o.bankSettlementValue,
       'Claim Amount Shortfall (Rs.)': Math.abs(o.gap),
       'Claim Reason': o.claimReason || 'Underpaid settlement difference',
+      'Dispute Status': o.disputeStatus || 'NEW',
       'Seller Ticket Remarks': `Discrepancy identified in settlement NEFT ${o.neftId || 'N/A'}. Expected ₹${o.expectedPayout.toFixed(2)} after Flipkart standard fees, but actual settlement received is ₹${o.bankSettlementValue.toFixed(2)}. Shortfall: ₹${Math.abs(o.gap).toFixed(2)}.`
     }));
 

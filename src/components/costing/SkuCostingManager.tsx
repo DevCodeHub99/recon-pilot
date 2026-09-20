@@ -1,16 +1,20 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { SkuMetric } from '../../types/settlement';
 import { formatINR, formatPercent } from '../../lib/formatters';
 import {
   Search,
   Check,
   Download,
+  Upload,
   X,
   Sparkles,
   ArrowRight,
   TrendingUp,
   Percent,
-  Scale
+  Scale,
+  Layers,
+  HelpCircle,
+  FileSpreadsheet
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -28,6 +32,7 @@ interface SkuCostingManagerProps {
   onUpdateCost: (sku: string, cost: number, gstRate?: number) => void;
   onBulkUpdateCosts: (costs: Record<string, any>) => void;
   defaultCost: number;
+  initialFilter?: 'ALL' | 'CONFIGURED' | 'UNCONFIGURED';
 }
 
 export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
@@ -35,20 +40,54 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
   skuCosts,
   onUpdateCost,
   onBulkUpdateCosts,
-  defaultCost
+  defaultCost,
+  initialFilter = 'ALL'
 }) => {
   const [search, setSearch] = useState('');
+  const [tabFilter, setTabFilter] = useState<'ALL' | 'CONFIGURED' | 'UNCONFIGURED'>(initialFilter);
   const [localCosts, setLocalCosts] = useState<Record<string, number>>({});
   const [localGst, setLocalGst] = useState<Record<string, number>>({});
   const [savedSkus, setSavedSkus] = useState<Record<string, boolean>>({});
   const [bulkVal, setBulkVal] = useState<string>('70');
   const [bulkGst, setBulkGst] = useState<number>(0.18);
 
+  const bulkImportInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (initialFilter) {
+      setTabFilter(initialFilter);
+    }
+  }, [initialFilter]);
+
+  // Counts of configured vs unconfigured
+  const { configuredCount, unconfiguredCount } = useMemo(() => {
+    let conf = 0;
+    let unconf = 0;
+    for (const s of skuMetrics) {
+      const entry = skuCosts[s.sku];
+      const isConf = typeof entry === 'number' || (entry && typeof entry.landedCost === 'number');
+      if (isConf) conf++;
+      else unconf++;
+    }
+    return { configuredCount: conf, unconfiguredCount: unconf };
+  }, [skuMetrics, skuCosts]);
+
   const skus = useMemo(() => {
-    return skuMetrics.filter((s) =>
-      s.sku.toLowerCase().includes(search.toLowerCase())
-    );
-  }, [skuMetrics, search]);
+    return skuMetrics.filter((s) => {
+      // Search match
+      const matchesSearch = s.sku.toLowerCase().includes(search.toLowerCase()) ||
+        (s.category && s.category.toLowerCase().includes(search.toLowerCase()));
+      if (!matchesSearch) return false;
+
+      // Tab filter
+      const entry = skuCosts[s.sku];
+      const isConf = typeof entry === 'number' || (entry && typeof entry.landedCost === 'number');
+      if (tabFilter === 'CONFIGURED' && !isConf) return false;
+      if (tabFilter === 'UNCONFIGURED' && isConf) return false;
+
+      return true;
+    });
+  }, [skuMetrics, search, tabFilter, skuCosts]);
 
   const handleCostChange = (sku: string, val: string) => {
     const num = parseFloat(val);
@@ -84,6 +123,11 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
     return 0.18;
   };
 
+  const isSkuInCatalog = (sku: string): boolean => {
+    const entry = skuCosts[sku];
+    return typeof entry === 'number' || (entry && typeof entry.landedCost === 'number');
+  };
+
   const flashSaved = (sku: string) => {
     setSavedSkus((prev) => ({ ...prev, [sku]: true }));
     setTimeout(() => {
@@ -103,6 +147,125 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
     flashSaved(sku);
   };
 
+  // 1-Click Excel/CSV Bulk Import for 2,100+ SKUs
+  const handleBulkImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const data = new Uint8Array(evt.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+        const json = XLSX.utils.sheet_to_json<any>(sheet);
+
+        if (!json || json.length === 0) {
+          alert('The uploaded spreadsheet contains no data rows.');
+          return;
+        }
+
+        const updated: Record<string, any> = { ...skuCosts };
+        let updatedCount = 0;
+
+        for (const row of json) {
+          const keys = Object.keys(row);
+          const skuKey = keys.find((k) =>
+            /^(seller\s*sku|sku|product\s*sku|fsn|item\s*sku|product\s*id)$/i.test(k.trim())
+          );
+          const costKey = keys.find((k) =>
+            /^(landed\s*cost|cost|unit\s*cost|price|cogs|supplier\s*cost)$/i.test(k.trim())
+          );
+          const gstKey = keys.find((k) =>
+            /^(gst|gst\s*rate|gst\s*slab|tax\s*rate|gst\s*%|tax\s*%)$/i.test(k.trim())
+          );
+          const categoryKey = keys.find((k) => /^(category|product\s*category|vertical)$/i.test(k.trim()));
+
+          if (skuKey && row[skuKey]) {
+            const sku = String(row[skuKey]).trim();
+            const costVal = costKey && !isNaN(parseFloat(row[costKey])) ? parseFloat(row[costKey]) : defaultCost;
+            let gstVal = 0.18;
+            if (gstKey && row[gstKey] !== undefined) {
+              const rawGst = parseFloat(String(row[gstKey]).replace('%', ''));
+              if (!isNaN(rawGst)) {
+                gstVal = rawGst > 1 ? rawGst / 100 : rawGst;
+              }
+            }
+
+            updated[sku] = {
+              landedCost: costVal,
+              gstRate: gstVal,
+              category: categoryKey && row[categoryKey] ? String(row[categoryKey]).trim() : undefined,
+              updatedAt: new Date().toISOString(),
+              source: 'bulk_import'
+            };
+            updatedCount++;
+          }
+        }
+
+        if (updatedCount > 0) {
+          onBulkUpdateCosts(updated);
+          setLocalCosts({});
+          setLocalGst({});
+          alert(`🎉 Successfully imported and updated ${updatedCount.toLocaleString('en-IN')} SKUs in your Master Cost Catalog!`);
+        } else {
+          alert('Could not detect SKU or Cost columns. Please ensure column headers include "Seller SKU" and "Landed Cost".');
+        }
+      } catch (err: any) {
+        console.error('Failed to import cost sheet', err);
+        alert('Failed to parse cost sheet: ' + (err?.message || 'Invalid format'));
+      }
+    };
+    reader.readAsArrayBuffer(file);
+    e.target.value = '';
+  };
+
+  // 1-Click Auto-Fill for all unconfigured SKUs using category averages
+  const handleApplyCategoryAverages = () => {
+    const categoryStats: Record<string, { total: number; count: number; gstRate: number }> = {};
+    for (const s of skuMetrics) {
+      if (isSkuInCatalog(s.sku)) {
+        const cost = getEffectiveCost(s.sku);
+        const gst = getEffectiveGst(s.sku);
+        const cat = s.category || 'General';
+        if (!categoryStats[cat]) {
+          categoryStats[cat] = { total: 0, count: 0, gstRate: gst };
+        }
+        categoryStats[cat].total += cost;
+        categoryStats[cat].count += 1;
+      }
+    }
+
+    const updated: Record<string, any> = { ...skuCosts };
+    let filledCount = 0;
+
+    for (const s of skuMetrics) {
+      if (!isSkuInCatalog(s.sku)) {
+        const cat = s.category || 'General';
+        const stats = categoryStats[cat];
+        const cost = stats && stats.count > 0 ? Math.round((stats.total / stats.count) * 100) / 100 : defaultCost;
+        const gst = stats ? stats.gstRate : 0.18;
+
+        updated[s.sku] = {
+          landedCost: cost,
+          gstRate: gst,
+          category: s.category,
+          updatedAt: new Date().toISOString(),
+          source: 'category_inferred'
+        };
+        filledCount++;
+      }
+    }
+
+    if (filledCount > 0) {
+      onBulkUpdateCosts(updated);
+      alert(`Auto-filled ${filledCount} unconfigured SKUs using category average costs & GST slabs.`);
+    } else {
+      alert('All SKUs already have custom landed costs configured!');
+    }
+  };
+
   const handleApplyBulk = () => {
     const num = parseFloat(bulkVal);
     if (isNaN(num) || num < 0) {
@@ -119,7 +282,9 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
 
       updated[s.sku] = {
         landedCost: num,
-        gstRate: gst
+        gstRate: gst,
+        updatedAt: new Date().toISOString(),
+        source: 'manual'
       };
     }
 
@@ -134,7 +299,9 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
       const cost = getEffectiveCost(s.sku);
       updated[s.sku] = {
         landedCost: cost,
-        gstRate: gstVal
+        gstRate: gstVal,
+        updatedAt: new Date().toISOString(),
+        source: 'manual'
       };
     }
     onBulkUpdateCosts(updated);
@@ -148,16 +315,18 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
       'Category': s.category,
       'Current Landed Cost (Rs.)': getEffectiveCost(s.sku),
       'GST Rate (%)': getEffectiveGst(s.sku) * 100,
+      'Master Catalog Status': isSkuInCatalog(s.sku) ? 'Configured' : 'Default / Inferred',
       'Units Sold': s.unitsSold,
       'Gross Sales': s.grossSales,
       'Actual Payout': s.actualPayout,
-      'True Net Profit': s.netProfit
+      'True Net Profit': s.netProfit,
+      'Margin (%)': s.profitMargin
     }));
 
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'SKU_Costs');
-    XLSX.writeFile(wb, `Flipkart_SKU_Cost_GST_Matrix_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, 'Master_SKU_Catalog');
+    XLSX.writeFile(wb, `Flipkart_Master_SKU_Catalog_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
   return (
@@ -231,15 +400,92 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
             </select>
           </div>
 
-          <button className="btn btn-secondary btn-sm" onClick={handleExportCostSheet} style={{ padding: '4px 10px' }}>
+          {/* Hidden File Input for Master SKU Sheet Import */}
+          <input
+            ref={bulkImportInputRef}
+            type="file"
+            accept=".xlsx,.csv,.xls"
+            style={{ display: 'none' }}
+            onChange={handleBulkImportFile}
+          />
+
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => bulkImportInputRef.current?.click()}
+            style={{ padding: '4px 12px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+            title="Import Excel or CSV with 2,100+ product landed costs & GST rates"
+          >
+            <Upload size={13} />
+            <span>Import Cost Sheet</span>
+          </button>
+
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={handleExportCostSheet}
+            style={{ padding: '4px 12px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+            title="Export Master SKU Cost & Tax Catalog to Excel"
+          >
             <Download size={13} />
-            <span>Export</span>
+            <span>Export Catalog</span>
           </button>
         </div>
       </div>
 
-      {/* Editable SKU Cost Table with Seamless Auto-Save */}
+      {/* Editable SKU Cost Table with Seamless Auto-Save & Tabs */}
       <div className="table-card">
+        {/* Filter Tabs for Large Catalogs */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            padding: '12px 20px',
+            borderBottom: '1px solid var(--border-subtle)',
+            backgroundColor: 'var(--bg-subtle)'
+          }}
+        >
+          <button
+            type="button"
+            className={`btn btn-sm ${tabFilter === 'ALL' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setTabFilter('ALL')}
+            style={{ fontSize: 12 }}
+          >
+            All Products ({skuMetrics.length})
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${tabFilter === 'CONFIGURED' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setTabFilter('CONFIGURED')}
+            style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+          >
+            <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: 'var(--success)' }} />
+            <span>Saved in Master Catalog ({configuredCount})</span>
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${tabFilter === 'UNCONFIGURED' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setTabFilter('UNCONFIGURED')}
+            style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+          >
+            <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: 'var(--warning-text)' }} />
+            <span>Unconfigured ({unconfiguredCount})</span>
+          </button>
+
+          {unconfiguredCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleApplyCategoryAverages}
+              style={{ marginLeft: 'auto', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+              title="Automatically inherit cost & GST from similar products in the same category"
+            >
+              <Sparkles size={13} color="var(--primary)" />
+              <span>Auto-Fill {unconfiguredCount} from Category Averages</span>
+            </button>
+          )}
+        </div>
+
         <div className="table-header-bar">
           <div className="table-title-area">
             <h2>Active Product Catalog ({skus.length} SKUs)</h2>
@@ -250,7 +496,7 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
             <Search size={15} className="search-icon" />
             <input
               type="text"
-              placeholder="Search SKU name…"
+              placeholder="Search SKU or category…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{ width: 220, height: 34 }}
@@ -272,6 +518,7 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
             <thead>
               <tr>
                 <th style={{ minWidth: 160 }}>Seller SKU</th>
+                <th style={{ width: 95 }}>Status</th>
                 <th className="text-right" style={{ width: 65 }}>Units</th>
                 <th className="text-right">Gross Sales</th>
                 <th className="text-right">Payout</th>
@@ -287,6 +534,7 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
               {skus.map((item) => {
                 const cost = getEffectiveCost(item.sku);
                 const gst = getEffectiveGst(item.sku);
+                const isInCat = isSkuInCatalog(item.sku);
 
                 const simulatedCogs = (item.unitsSold || 1) * cost;
                 const simulatedTaxOnInvoice = item.grossSales > 0 ? item.grossSales - (item.grossSales / (1 + gst)) : 0;
@@ -308,6 +556,17 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
                     <td className="sku-cell">
                       <div>{item.sku}</div>
                       <div className="sku-sub">{item.category}</div>
+                    </td>
+                    <td>
+                      {isInCat ? (
+                        <span className="badge-tag success" style={{ fontSize: 10, padding: '2px 6px' }}>
+                          In Catalog
+                        </span>
+                      ) : (
+                        <span className="badge-tag warning" style={{ fontSize: 10, padding: '2px 6px' }}>
+                          Default
+                        </span>
+                      )}
                     </td>
                     <td className="text-right tabular-nums">{item.unitsSold}</td>
                     <td className="text-right tabular-nums">{formatINR(item.grossSales)}</td>

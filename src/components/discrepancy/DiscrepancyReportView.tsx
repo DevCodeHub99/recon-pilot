@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { ReconciledOrder, ReconciliationSummary } from '../../types/settlement';
+import { ReconciledOrder, ReconciliationSummary, DisputeClaimStatus } from '../../types/settlement';
 import { formatINR, formatDate } from '../../lib/formatters';
 import { StatusBadge, ReturnTypeBadge } from '../common/StatusBadge';
 import { MetricCard } from '../common/MetricCard';
@@ -12,7 +12,11 @@ import {
   ChevronRight,
   FileCheck,
   DollarSign,
-  X
+  X,
+  FileSpreadsheet,
+  CheckCircle2,
+  Clock,
+  ShieldAlert
 } from 'lucide-react';
 
 interface DiscrepancyReportViewProps {
@@ -20,6 +24,7 @@ interface DiscrepancyReportViewProps {
   summary: ReconciliationSummary;
   onSelectOrder: (order: ReconciledOrder) => void;
   initialTab?: string;
+  onUpdateDisputeStatus?: (orderId: string, status: DisputeClaimStatus) => void;
 }
 
 type TabType = 'ALL' | 'UNDERPAID' | 'OVERPAID' | 'LOSS_MAKING' | 'RECONCILED';
@@ -28,13 +33,15 @@ export const DiscrepancyReportView: React.FC<DiscrepancyReportViewProps> = ({
   orders,
   summary,
   onSelectOrder,
-  initialTab
+  initialTab,
+  onUpdateDisputeStatus
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>(
     (initialTab as TabType) || 'ALL'
   );
   const [search, setSearch] = useState('');
   const [returnFilter, setReturnFilter] = useState('ALL');
+  const [claimFilter, setClaimFilter] = useState<'ALL' | DisputeClaimStatus>('ALL');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 25;
 
@@ -60,6 +67,12 @@ export const DiscrepancyReportView: React.FC<DiscrepancyReportViewProps> = ({
         if (returnFilter === 'LOGISTICS_RETURN' && o.returnType !== 'Logistics Return') return false;
       }
 
+      // Dispute Claim Filter
+      if (claimFilter !== 'ALL') {
+        const status = o.disputeStatus || 'NEW';
+        if (status !== claimFilter) return false;
+      }
+
       // Search query
       if (search) {
         const q = search.toLowerCase();
@@ -71,7 +84,7 @@ export const DiscrepancyReportView: React.FC<DiscrepancyReportViewProps> = ({
 
       return true;
     });
-  }, [orders, activeTab, returnFilter, search]);
+  }, [orders, activeTab, returnFilter, claimFilter, search]);
 
   const totalPages = Math.ceil(filteredOrders.length / pageSize) || 1;
   const paginatedOrders = useMemo(() => {
@@ -183,13 +196,30 @@ export const DiscrepancyReportView: React.FC<DiscrepancyReportViewProps> = ({
               <option value="LOGISTICS_RETURN">Logistics Returns (RTO)</option>
             </select>
 
+            <select
+              className="input-field"
+              value={claimFilter}
+              onChange={(e) => {
+                setClaimFilter(e.target.value as any);
+                setCurrentPage(1);
+              }}
+              style={{ height: 34, fontSize: 12 }}
+            >
+              <option value="ALL">All SPF Claim States</option>
+              <option value="NEW">New (Unclaimed)</option>
+              <option value="CLAIM_RAISED">Ticket Raised</option>
+              <option value="UNDER_REVIEW">Under Review</option>
+              <option value="RESOLVED">Settled / Closed</option>
+            </select>
+
             <button
               className="btn btn-primary btn-sm"
               onClick={() => exportClaimSheet(orders)}
               title="Download Claim-Ready Sheet for Flipkart Seller Support dispute tickets"
+              style={{ display: 'flex', alignItems: 'center', gap: 6 }}
             >
-              <Download size={14} />
-              <span>Download Claim Sheet</span>
+              <FileSpreadsheet size={14} />
+              <span>Export Flipkart SPF Claims</span>
             </button>
 
             <button
@@ -250,14 +280,15 @@ export const DiscrepancyReportView: React.FC<DiscrepancyReportViewProps> = ({
                 <th className="text-right" style={{ width: 100 }}>Bank Payout</th>
                 <th className="text-right" style={{ width: 95 }}>Shortfall Gap</th>
                 <th className="text-right" style={{ width: 95 }}>Net Profit</th>
-                <th style={{ minWidth: 120 }}>Status</th>
+                <th style={{ minWidth: 110 }}>Status</th>
+                <th style={{ width: 125 }}>SPF Claim</th>
                 <th style={{ width: 20 }}></th>
               </tr>
             </thead>
             <tbody>
               {paginatedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', padding: '36px' }}>
+                  <td colSpan={10} style={{ textAlign: 'center', padding: '36px' }}>
                     No orders matched the current filter criteria.
                   </td>
                 </tr>
@@ -321,6 +352,33 @@ export const DiscrepancyReportView: React.FC<DiscrepancyReportViewProps> = ({
                       </td>
                       <td>
                         <StatusBadge status={order.discrepancyStatus} gap={order.gap} />
+                      </td>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <select
+                          className="select-field"
+                          value={order.disputeStatus || 'NEW'}
+                          onChange={(e) => {
+                            e.stopPropagation();
+                            onUpdateDisputeStatus?.(order.orderId, e.target.value as DisputeClaimStatus);
+                          }}
+                          style={{
+                            height: 26,
+                            fontSize: 11,
+                            padding: '0 6px',
+                            width: '100%',
+                            borderColor:
+                              order.disputeStatus === 'CLAIM_RAISED'
+                                ? 'var(--info)'
+                                : order.disputeStatus === 'RESOLVED'
+                                ? 'var(--success)'
+                                : undefined
+                          }}
+                        >
+                          <option value="NEW">New</option>
+                          <option value="CLAIM_RAISED">Ticket Raised</option>
+                          <option value="UNDER_REVIEW">Under Review</option>
+                          <option value="RESOLVED">Settled</option>
+                        </select>
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <ChevronRight size={14} className="row-action-indicator" />
