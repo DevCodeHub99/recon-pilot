@@ -16,7 +16,8 @@ import {
   ParseResult,
   DisputeClaimStatus,
   AutoMappingSummary,
-  ImportMode
+  ImportMode,
+  ApiProviderConfig
 } from './types/settlement';
 
 import {
@@ -36,10 +37,13 @@ import {
   saveDisputeClaims,
   loadStoredSettings,
   saveStoredSettings,
+  loadApiConfig,
+  saveApiConfig,
   resetToDemoDataset,
   clearStoredOrdersOnly,
   clearAllStoredData
 } from './lib/storage';
+import { DEFAULT_API_CONFIG } from './lib/flipkartApi';
 
 export const App: React.FC = () => {
   const [currentRoute, setCurrentRoute] = useState<NavRoute>('dashboard');
@@ -55,6 +59,7 @@ export const App: React.FC = () => {
   const [skuCosts, setSkuCosts] = useState<Record<string, any>>({});
   const [disputeClaims, setDisputeClaims] = useState<Record<string, DisputeClaimStatus>>({});
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [apiConfig, setApiConfig] = useState<ApiProviderConfig>(DEFAULT_API_CONFIG);
   const [autoMappingSummary, setAutoMappingSummary] = useState<AutoMappingSummary | null>(null);
 
   // Modal audit state
@@ -64,17 +69,19 @@ export const App: React.FC = () => {
   useEffect(() => {
     async function init() {
       try {
-        const [savedOrders, savedCatalog, savedClaims, savedSettings] = await Promise.all([
+        const [savedOrders, savedCatalog, savedClaims, savedSettings, savedApiConfig] = await Promise.all([
           loadStoredOrders(),
           loadMasterSkuCatalog(),
           loadDisputeClaims(),
-          loadStoredSettings()
+          loadStoredSettings(),
+          loadApiConfig()
         ]);
 
         setOrders(savedOrders);
         setSkuCosts(savedCatalog);
         setDisputeClaims(savedClaims);
         setSettings(savedSettings);
+        setApiConfig(savedApiConfig);
 
         // Calculate auto-mapping summary for initial dataset
         if (savedOrders.length > 0) {
@@ -227,6 +234,11 @@ export const App: React.FC = () => {
     saveStoredSettings(newSettings);
   };
 
+  const handleUpdateApiConfig = (newApiConfig: ApiProviderConfig) => {
+    setApiConfig(newApiConfig);
+    saveApiConfig(newApiConfig);
+  };
+
   const handleNavigate = (route: NavRoute, options?: { tab?: string; costingFilter?: 'ALL' | 'CONFIGURED' | 'UNCONFIGURED' }) => {
     if (options?.tab) {
       setDiscrepancyTab(options.tab);
@@ -305,6 +317,9 @@ export const App: React.FC = () => {
               currentRecordsCount={orders.length}
               masterCatalogCount={Object.keys(skuCosts).length}
               autoMappingSummary={autoMappingSummary}
+              apiConfig={apiConfig}
+              onUpdateApiConfig={handleUpdateApiConfig}
+              onNavigateToSettings={() => handleNavigate('settings')}
               onNavigateToCosting={(filter) => {
                 if (filter) setCostingInitialFilter(filter as any);
                 handleNavigate('costing');
@@ -351,6 +366,8 @@ export const App: React.FC = () => {
             <SettingsView
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
+              apiConfig={apiConfig}
+              onUpdateApiConfig={handleUpdateApiConfig}
               onResetDemo={handleResetDemo}
               onClearOrdersOnly={handleClearOrdersOnly}
               onClearData={handleClearData}

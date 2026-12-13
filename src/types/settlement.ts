@@ -245,5 +245,71 @@ export interface AppSettings {
   includeGstInExpected: boolean;// whether to deduct GST on MP fee in Expected Payout
   includeCollectionFeeInExpected: boolean;
   theme: 'dark' | 'light' | 'system';
+  activeDataSource?: 'excel' | 'api';
+}
+
+export type ApiEnvironment = 'sandbox' | 'production' | 'custom';
+export type ApiAuthMode = 'client_credentials' | 'bearer_token';
+export type ApiDataPreset = 'flipkart_v3_shipments' | 'flipkart_settlement_json' | 'custom_json';
+export type ApiTransportMode = 'builtin_proxy' | 'direct' | 'custom_proxy';
+
+export interface ApiFieldMapping {
+  recordsPath: string; // Dot-path to array in JSON response (empty if root is array)
+  orderId: string;
+  orderItemId: string;
+  sku: string;
+  saleAmount: string;
+  bankSettlementValue: string;
+  commission: string;
+  fixedFee: string;
+  shippingFee: string;
+  reverseShippingFee: string;
+  marketplaceFee: string;
+  taxes: string;
+  refund: string;
+  quantity: string;
+  returnType: string;
+  orderDate: string;
+  paymentDate: string;
+  neftId: string;
+  category: string;
+}
+
+export interface ApiProviderConfig {
+  enabled: boolean;
+  environment: ApiEnvironment;
+  transportMode: ApiTransportMode;
+  baseUrl: string;
+  corsProxyUrl?: string;
+  authMode: ApiAuthMode;
+  appId: string;
+  appSecret: string;
+  accessToken: string;
+  tokenExpiresAt?: string;
+  scope: string;
+  preset: ApiDataPreset;
+  endpointPath: string;
+  httpMethod: 'GET' | 'POST';
+  requestBodyJson?: string;
+  customHeadersJson?: string;
+  fieldMapping: ApiFieldMapping;
+  lastSyncAt?: string;
+  lastSyncStatus?: 'SUCCESS' | 'ERROR';
+  lastSyncMessage?: string;
+  lastSyncCount?: number;
+}
+
+export interface ApiSyncTestResult {
+  ok: boolean;
+  statusCode?: number;
+  message: string;
+  tokenAcquired?: boolean;
+  tokenExpiresAt?: string;
+  rawCount: number;
+  validCount: number;
+  skippedCount: number;
+  duplicateCount: number;
+  sampleRecords: SettlementRecord[];
+  validationWarnings: string[];
 }
 

@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
-import { SettlementRecord, ParseResult, ColumnMapping } from '../types/settlement';
+import { ParseResult, ColumnMapping } from '../types/settlement';
+import { normalizeAndValidateRecords, RawSettlementInput } from './normalizer';
 
 // Alias dictionary for intelligent Flipkart column mapping
 const COLUMN_ALIASES: Record<keyof ColumnMapping, string[]> = {
@@ -25,13 +26,13 @@ const COLUMN_ALIASES: Record<keyof ColumnMapping, string[]> = {
   ],
   commission: ['commission (rs.)', 'commission', 'commission (rs)', 'commission fee'],
   fixedFee: ['fixed fee  (rs.)', 'fixed fee (rs.)', 'fixed fee', 'fixed fee (rs)'],
-  shippingFee: ['shipping fee (rs.)', 'shipping fee', 'shipping fee (rs)', 'forward shipping fee'],
   reverseShippingFee: [
     'reverse shipping fee (rs.)',
     'reverse shipping fee',
     'reverse shipping fee (rs)',
     'reverse shipping'
   ],
+  shippingFee: ['shipping fee (rs.)', 'shipping fee', 'shipping fee (rs)', 'forward shipping fee'],
   marketplaceFee: [
     'marketplace fee (rs.) = sum (v:ai)',
     'marketplace fee (rs.)',
@@ -120,14 +121,6 @@ function detectHeaders(
   };
 }
 
-function parseNumber(val: any, defaultVal: number = 0): number {
-  if (val === null || val === undefined || val === '') return defaultVal;
-  if (typeof val === 'number') return isNaN(val) ? defaultVal : val;
-  const clean = String(val).replace(/,/g, '').trim();
-  const num = parseFloat(clean);
-  return isNaN(num) ? defaultVal : num;
-}
-
 function parseString(val: any, defaultVal: string = ''): string {
   if (val === null || val === undefined) return defaultVal;
   return String(val).trim();
@@ -184,132 +177,49 @@ export async function parseSettlementFile(
     );
   }
 
-  const records: SettlementRecord[] = [];
-  const seenIds = new Set<string>();
-  let duplicateCount = 0;
-  let skippedCount = 0;
-  let negativeCount = 0;
-  let returnCount = 0;
+  const rawInputs: RawSettlementInput[] = [];
 
   // Process data rows starting after detected header row
   for (let r = headerRowIndex + 1; r < rawRows.length; r++) {
     const row = rawRows[r] || [];
-
-    const orderId = mapping.orderId !== undefined ? parseString(row[mapping.orderId]) : '';
-    if (!orderId) {
-      skippedCount++;
-      continue;
-    }
-
-    const orderItemId =
-      mapping.orderItemId !== undefined
-        ? parseString(row[mapping.orderItemId], orderId)
-        : orderId;
-
-    const sku =
-      mapping.sku !== undefined
-        ? parseString(row[mapping.sku], 'UNKNOWN-SKU')
-        : 'UNKNOWN-SKU';
-
-    const uniqueKey = `${orderId}_${orderItemId}_${sku}`;
-    if (seenIds.has(uniqueKey)) {
-      duplicateCount++;
-    }
-    seenIds.add(uniqueKey);
-
-    const bankSettlementValue =
-      mapping.bankSettlementValue !== undefined
-        ? parseNumber(row[mapping.bankSettlementValue])
-        : 0;
-
-    const saleAmount =
-      mapping.saleAmount !== undefined ? parseNumber(row[mapping.saleAmount]) : 0;
-
-    const commission =
-      mapping.commission !== undefined ? parseNumber(row[mapping.commission]) : 0;
-
-    const fixedFee =
-      mapping.fixedFee !== undefined ? parseNumber(row[mapping.fixedFee]) : 0;
-
-    const shippingFee =
-      mapping.shippingFee !== undefined ? parseNumber(row[mapping.shippingFee]) : 0;
-
-    const reverseShippingFee =
-      mapping.reverseShippingFee !== undefined
-        ? parseNumber(row[mapping.reverseShippingFee])
-        : 0;
-
-    const marketplaceFee =
-      mapping.marketplaceFee !== undefined
-        ? parseNumber(row[mapping.marketplaceFee])
-        : commission + fixedFee + shippingFee + reverseShippingFee;
-
-    const taxes = mapping.taxes !== undefined ? parseNumber(row[mapping.taxes]) : 0;
-    const refund = mapping.refund !== undefined ? parseNumber(row[mapping.refund]) : 0;
-
-    const quantity =
-      mapping.quantity !== undefined
-        ? Math.max(1, Math.round(parseNumber(row[mapping.quantity], 1)))
-        : 1;
-
-    const returnType =
-      mapping.returnType !== undefined
-        ? parseString(row[mapping.returnType], 'NA')
-        : 'NA';
-
-    const orderDate =
-      mapping.orderDate !== undefined
-        ? parseString(row[mapping.orderDate])
-        : new Date().toISOString().split('T')[0];
-
-    const paymentDate =
-      mapping.paymentDate !== undefined
-        ? parseString(row[mapping.paymentDate])
-        : orderDate;
-
-    if (bankSettlementValue < 0) {
-      negativeCount++;
-    }
-
-    if (returnType !== 'NA' && returnType !== '') {
-      returnCount++;
-    }
-
-    records.push({
-      id: `${orderId}_${orderItemId}_${r}`,
-      orderId,
-      orderItemId,
-      sku,
-      saleAmount,
-      bankSettlementValue,
-      commission,
-      fixedFee,
-      shippingFee,
-      reverseShippingFee,
-      marketplaceFee,
-      taxes,
-      refund,
-      quantity,
-      returnType: returnType || 'NA',
-      orderDate,
-      paymentDate,
-      collectionFee: 0,
-      pickAndPackFee: 0
+    rawInputs.push({
+      id: `${parseString(mapping.orderId !== undefined ? row[mapping.orderId] : '')}_${parseString(mapping.orderItemId !== undefined ? row[mapping.orderItemId] : '')}_${r}`,
+      orderId: mapping.orderId !== undefined ? row[mapping.orderId] : '',
+      orderItemId: mapping.orderItemId !== undefined ? row[mapping.orderItemId] : '',
+      sku: mapping.sku !== undefined ? row[mapping.sku] : '',
+      saleAmount: mapping.saleAmount !== undefined ? row[mapping.saleAmount] : 0,
+      bankSettlementValue:
+        mapping.bankSettlementValue !== undefined ? row[mapping.bankSettlementValue] : 0,
+      commission: mapping.commission !== undefined ? row[mapping.commission] : 0,
+      fixedFee: mapping.fixedFee !== undefined ? row[mapping.fixedFee] : 0,
+      shippingFee: mapping.shippingFee !== undefined ? row[mapping.shippingFee] : 0,
+      reverseShippingFee:
+        mapping.reverseShippingFee !== undefined ? row[mapping.reverseShippingFee] : 0,
+      marketplaceFee:
+        mapping.marketplaceFee !== undefined ? row[mapping.marketplaceFee] : undefined,
+      taxes: mapping.taxes !== undefined ? row[mapping.taxes] : 0,
+      refund: mapping.refund !== undefined ? row[mapping.refund] : 0,
+      quantity: mapping.quantity !== undefined ? row[mapping.quantity] : 1,
+      returnType: mapping.returnType !== undefined ? row[mapping.returnType] : 'NA',
+      orderDate: mapping.orderDate !== undefined ? row[mapping.orderDate] : undefined,
+      paymentDate: mapping.paymentDate !== undefined ? row[mapping.paymentDate] : undefined
     });
   }
 
+  const normalized = normalizeAndValidateRecords(rawInputs, 'xls');
+
   return {
-    records,
+    records: normalized.records,
     sheets,
     selectedSheet: targetSheetName,
     detectedHeaderRow: headerRowIndex + 1, // 1-based index for human readability
     columnMapping: headerNames,
-    totalRows: rawRows.length - (headerRowIndex + 1),
-    validRows: records.length,
-    skippedRows: skippedCount,
-    duplicateRows: duplicateCount,
-    negativeSettlementRows: negativeCount,
-    returnRows: returnCount,
+    totalRows: normalized.totalRows,
+    validRows: normalized.validRows,
+    skippedRows: normalized.skippedRows,
+    duplicateRows: normalized.duplicateRows,
+    negativeSettlementRows: normalized.negativeSettlementRows,
+    returnRows: normalized.returnRows,
     fileName: file.name,
     fileSize: file.size
   };

@@ -1,0 +1,30 @@
+# ReconPilot
+
+> ReconPilot is a client-side Flipkart Seller Finance & Reconciliation web application built with React, TypeScript, and Vite. It ingests Flipkart settlement reports (`.xlsx` and `.csv`) directly in the browser, reconciles expected vs. actual payouts, detects marketplace fee discrepancies, tracks SKU landed costs, and exports dispute-ready claim sheets for Flipkart Seller Support.
+
+## Core Capabilities
+
+- **Client-Side Settlement Parsing**: Parses `.xlsx` and `.csv` Flipkart settlement reports up to 25 MB in-browser via SheetJS with zero cloud upload of financial files.
+- **Intelligent Header Detection**: Automatically detects the `Orders` sheet and Row 2 multi-row inline-string headers (`NEFT ID`, `Order ID`, `Sale Amount`, `Marketplace Fee`, etc.).
+- **Deterministic Reconciliation Engine**:
+  - `Expected Payout = Customer Paid - Commission - Shipping Fee - Fixed Fee + Refund`
+  - `Shortfall Gap = Actual Bank Settlement - Expected Payout`
+  - Flags underpayments when the discrepancy exceeds the configured tolerance (default `₹0.50`).
+- **SKU Landed Costing & Margin Matrix**: Maintains per-SKU landed costs in IndexedDB (`idb-keyval`) to calculate COGS, true Net Profit/Loss, and loss-making SKU alerts.
+- **Dispute Claim Sheet Export**: Generates claim-ready Excel/CSV files formatted with required Flipkart Seller Support dispute fields.
+- **Pre-Seeded Demo Dataset**: Includes 1,250 order transactions from Flipkart settlement reports for immediate testing.
+
+## Workspace Views
+
+- **Dashboard Overview**: High-level KPI cards, profit breakup, and direct-click filtering into order audits.
+- **Settlement Upload & Mapping**: Drag-and-drop `.xlsx`/`.csv` ingestion, auto-mapping summary, and optional Flipkart API sync configuration.
+- **SKU P&L & Management**: Per-SKU units sold, marketplace fees, COGS, and margin breakdown.
+- **SKU Costing Manager**: Bulk and inline editing of SKU landed costs.
+- **Discrepancy Reports & Claim Sheet**: Itemized underpayments/overpayments, dispute status tracking, and 1-click claim export.
+- **Settings & Rules**: Discrepancy tolerance thresholds, GST deduction rules, theme toggle, and local data management.
+
+## Architecture & Privacy
+
+- **Frontend**: React 18, TypeScript, Vite, Recharts, Lucide React, SheetJS (`xlsx`), IndexedDB (`idb-keyval`).
+- **Privacy**: All settlement parsing, reconciliation, and SKU costing run locally in the user's browser.
+- **API Proxy**: `/api/flipkart-proxy` (optional, restricted to `api.flipkart.net` and `sandbox-api.flipkart.net`) is excluded from search indexing via `robots.txt`.

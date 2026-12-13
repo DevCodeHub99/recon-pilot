@@ -5,13 +5,72 @@
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M16 10a4 4 0 0 1-8 0'/><path d='M3.1 6h17.8'/><path d='M3.4 5.5A2 2 0 0 0 3 6.7V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.7a2 2 0 0 0-.4-1.2l-2-2.7A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z'/></svg>" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ReconPilot — Flipkart Seller Finance & Reconciliation</title>
-    <meta name="description" content="Reconcile Flipkart settlements, detect fee discrepancies, track SKU landed costs, and calculate deterministic net profit." />
+    <meta
+      name="description"
+      content="Reconcile Flipkart settlement reports in-browser, detect marketplace fee discrepancies, track SKU landed costs, generate claim sheets, and calculate net profit."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#0f172a" />
+
+    <!-- OpenGraph Metadata -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ReconPilot" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:title" content="ReconPilot — Flipkart Seller Finance & Reconciliation" />
+    <meta
+      property="og:description"
+      content="Client-side Flipkart settlement reconciliation: detect fee discrepancies and underpayments, manage SKU landed costs, export dispute claim sheets, and track net profit."
+    />
+
+    <!-- Twitter Card Metadata -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="ReconPilot — Flipkart Seller Finance & Reconciliation" />
+    <meta
+      name="twitter:description"
+      content="Reconcile Flipkart settlements in-browser, detect underpayments, track SKU landed costs, and export dispute-ready claim sheets."
+    />
+
+    <!-- Schema.org JSON-LD -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "ReconPilot",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "Web Browser",
+        "description": "Client-side Flipkart Seller Finance and Reconciliation web application for ingesting .xlsx and .csv settlement reports, reconciling expected vs. actual payouts, managing SKU landed costs, and generating dispute claim sheets.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR"
+        },
+        "featureList": [
+          "Client-side .xlsx and .csv Flipkart settlement report parsing",
+          "Automatic Orders sheet and multi-row header detection",
+          "Deterministic Expected vs. Actual payout reconciliation",
+          "Underpayment and marketplace fee discrepancy detection",
+          "SKU landed cost management and unit economics P&L",
+          "Dispute-ready Flipkart Seller Support claim sheet export"
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>ReconPilot — Flipkart Seller Finance &amp; Reconciliation</h1>
+        <p>
+          ReconPilot is a client-side Flipkart Seller Finance and Reconciliation web application.
+          Enable JavaScript to ingest Flipkart .xlsx and .csv settlement reports, reconcile expected
+          vs. actual payouts, track SKU landed costs, detect fee discrepancies, and export
+          dispute-ready claim sheets.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

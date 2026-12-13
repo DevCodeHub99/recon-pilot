@@ -1,6 +1,13 @@
 import { get, set, del } from 'idb-keyval';
-import { SettlementRecord, AppSettings, MasterSkuCatalogEntry, DisputeClaimStatus } from '../types/settlement';
+import {
+  SettlementRecord,
+  AppSettings,
+  MasterSkuCatalogEntry,
+  DisputeClaimStatus,
+  ApiProviderConfig
+} from '../types/settlement';
 import { DEFAULT_SETTINGS } from './reconciliation';
+import { DEFAULT_API_CONFIG } from './flipkartApi';
 import seedDataRaw from './seedData.json';
 
 const STORAGE_KEYS = {
@@ -9,6 +16,7 @@ const STORAGE_KEYS = {
   MASTER_SKU_CATALOG: 'reconpilot_master_sku_catalog_v2',
   DISPUTE_CLAIMS: 'reconpilot_dispute_claims_v1',
   SETTINGS: 'reconpilot_settings_v1',
+  API_CONFIG: 'reconpilot_api_config_v1',
   LAST_IMPORT_REPORT: 'reconpilot_last_import_report_v1'
 };
 
@@ -166,6 +174,34 @@ export async function saveStoredSettings(settings: AppSettings): Promise<void> {
   }
 }
 
+export async function loadApiConfig(): Promise<ApiProviderConfig> {
+  try {
+    const saved = await get<ApiProviderConfig>(STORAGE_KEYS.API_CONFIG);
+    if (saved) {
+      return {
+        ...DEFAULT_API_CONFIG,
+        ...saved,
+        fieldMapping: {
+          ...DEFAULT_API_CONFIG.fieldMapping,
+          ...(saved.fieldMapping || {})
+        }
+      };
+    }
+    return { ...DEFAULT_API_CONFIG };
+  } catch (err) {
+    console.warn('Failed to load API config from IndexedDB', err);
+    return { ...DEFAULT_API_CONFIG };
+  }
+}
+
+export async function saveApiConfig(config: ApiProviderConfig): Promise<void> {
+  try {
+    await set(STORAGE_KEYS.API_CONFIG, config);
+  } catch (err) {
+    console.error('Failed to save API config to IndexedDB', err);
+  }
+}
+
 export async function resetToDemoDataset(): Promise<{
   orders: SettlementRecord[];
   skuCosts: Record<string, MasterSkuCatalogEntry>;
@@ -207,5 +243,6 @@ export async function clearAllStoredData(): Promise<void> {
   await del(STORAGE_KEYS.MASTER_SKU_CATALOG);
   await del(STORAGE_KEYS.DISPUTE_CLAIMS);
   await del(STORAGE_KEYS.SETTINGS);
+  await del(STORAGE_KEYS.API_CONFIG);
   await del(STORAGE_KEYS.LAST_IMPORT_REPORT);
 }

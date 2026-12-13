@@ -1,19 +1,19 @@
 import React, { useState } from 'react';
-import { AppSettings } from '../../types/settlement';
+import { ApiProviderConfig, AppSettings } from '../../types/settlement';
+import { ApiProviderSettings } from './ApiProviderSettings';
 import {
   Save,
   RotateCcw,
   Trash2,
   Check,
-  ShieldCheck,
-  Sliders,
-  HelpCircle,
-  FileSpreadsheet
+  ShieldCheck
 } from 'lucide-react';
 
 interface SettingsViewProps {
   settings: AppSettings;
   onUpdateSettings: (newSettings: AppSettings) => void;
+  apiConfig: ApiProviderConfig;
+  onUpdateApiConfig: (newConfig: ApiProviderConfig) => void;
   onResetDemo: () => void;
   onClearOrdersOnly?: () => void;
   onClearData: () => void;
@@ -22,6 +22,8 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   onUpdateSettings,
+  apiConfig,
+  onUpdateApiConfig,
   onResetDemo,
   onClearOrdersOnly,
   onClearData
@@ -39,22 +41,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="settings-view" style={{ maxWidth: 880 }}>
       {/* Reconciliation Math Configuration */}
       <div className="settings-section">
-        <div className="settings-section-title">Reconciliation Rules &amp; Tolerance</div>
+        <h3 className="settings-section-title">Reconciliation Rules &amp; Tolerance</h3>
         <div className="settings-section-desc">
           Configure discrepancy thresholds and fee inclusion rules for expected payout calculations.
         </div>
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <h4>Discrepancy Threshold Tolerance (₹)</h4>
-            <p>
+            <h4>
+              <label htmlFor="discrepancy-threshold" style={{ cursor: 'pointer' }}>
+                Discrepancy Threshold Tolerance (₹)
+              </label>
+            </h4>
+            <p id="discrepancy-threshold-desc">
               Absolute difference (|Actual − Expected|) above which an order is flagged as underpaid or overpaid.
             </p>
           </div>
           <div>
             <input
+              id="discrepancy-threshold"
               type="number"
+              min="0"
               step="0.05"
+              aria-describedby="discrepancy-threshold-desc"
               className="input-field input-currency"
               value={formData.discrepancyThreshold}
               onChange={(e) =>
@@ -70,15 +79,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <h4>Default Landed Cost (₹ / Unit)</h4>
-            <p>
+            <h4>
+              <label htmlFor="default-landed-cost" style={{ cursor: 'pointer' }}>
+                Default Landed Cost (₹ / Unit)
+              </label>
+            </h4>
+            <p id="default-landed-cost-desc">
               Fallback product cost used to calculate COGS when an SKU does not have a specific cost set in Costing Manager.
             </p>
           </div>
           <div>
             <input
+              id="default-landed-cost"
               type="number"
+              min="0"
               step="1"
+              aria-describedby="default-landed-cost-desc"
               className="input-field input-currency"
               value={formData.defaultLandedCost}
               onChange={(e) =>
@@ -94,14 +110,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <h4>Deduct GST on Marketplace Fees from Expected</h4>
-            <p>
+            <h4>
+              <label htmlFor="include-gst-expected" style={{ cursor: 'pointer' }}>
+                Deduct GST on Marketplace Fees from Expected
+              </label>
+            </h4>
+            <p id="include-gst-expected-desc">
               Flipkart charges 18% GST on commission and fixed fees. Enable if your expected payout should be net of MP GST.
             </p>
           </div>
           <div>
             <input
+              id="include-gst-expected"
               type="checkbox"
+              aria-describedby="include-gst-expected-desc"
               style={{ width: 18, height: 18, accentColor: 'var(--primary)', cursor: 'pointer' }}
               checked={formData.includeGstInExpected}
               onChange={(e) =>
@@ -116,14 +138,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <h4>Deduct Collection Fee from Expected</h4>
-            <p>
+            <h4>
+              <label htmlFor="include-collection-fee" style={{ cursor: 'pointer' }}>
+                Deduct Collection Fee from Expected
+              </label>
+            </h4>
+            <p id="include-collection-fee-desc">
               Include Flipkart payment collection fee in expected payout deduction.
             </p>
           </div>
           <div>
             <input
+              id="include-collection-fee"
               type="checkbox"
+              aria-describedby="include-collection-fee-desc"
               style={{ width: 18, height: 18, accentColor: 'var(--primary)', cursor: 'pointer' }}
               checked={formData.includeCollectionFeeInExpected}
               onChange={(e) =>
@@ -136,17 +164,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div style={{ marginTop: 20, display: 'flex', justifyContent: 'flex-end' }}>
-          <button className="btn btn-primary" onClick={handleSave}>
-            {savedFeedback ? <Check size={16} /> : <Save size={16} />}
+        <div style={{ marginTop: 20, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
+          <span role="status" aria-live="polite" style={{ fontSize: 12, color: 'var(--success-text)' }}>
+            {savedFeedback ? 'Reconciliation settings saved.' : ''}
+          </span>
+          <button type="button" className="btn btn-primary" onClick={handleSave}>
+            {savedFeedback ? <Check size={16} aria-hidden="true" /> : <Save size={16} aria-hidden="true" />}
             <span>{savedFeedback ? 'Settings Saved' : 'Save Changes'}</span>
           </button>
         </div>
       </div>
 
+      {/* DIY Flipkart Seller API & Live Endpoint Configuration */}
+      <ApiProviderSettings apiConfig={apiConfig} onUpdateApiConfig={onUpdateApiConfig} />
+
       {/* Dataset & Memory Management */}
       <div className="settings-section">
-        <div className="settings-section-title">Data &amp; Cache Management</div>
+        <h3 className="settings-section-title">Data &amp; Cache Management</h3>
         <div className="settings-section-desc">
           Manage local storage and reload the attached Flipkart demo dataset.
         </div>
@@ -159,8 +193,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
           <div>
-            <button className="btn btn-secondary btn-sm" onClick={onResetDemo}>
-              <RotateCcw size={14} />
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onResetDemo}>
+              <RotateCcw size={14} aria-hidden="true" />
               <span>Reload Sample Data</span>
             </button>
           </div>
@@ -176,6 +210,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <button
+                type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
                   if (confirm('Clear settlement transactions? Your saved SKU landed costs will NOT be deleted.')) {
@@ -183,7 +218,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }
                 }}
               >
-                <Trash2 size={14} />
+                <Trash2 size={14} aria-hidden="true" />
                 <span>Clear Orders Only</span>
               </button>
             </div>
@@ -199,6 +234,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div>
             <button
+              type="button"
               className="btn btn-danger btn-sm"
               onClick={() => {
                 if (confirm('Are you sure you want to perform a full reset? This will wipe your orders and Master SKU catalog.')) {
@@ -206,7 +242,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }
               }}
             >
-              <Trash2 size={14} />
+              <Trash2 size={14} aria-hidden="true" />
               <span>Full Factory Reset</span>
             </button>
           </div>
@@ -225,7 +261,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           gap: 16
         }}
       >
-        <ShieldCheck size={26} color="var(--success)" style={{ flexShrink: 0, marginTop: 2 }} />
+        <ShieldCheck size={26} color="var(--success)" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
         <div>
           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
             Local-First &amp; 100% Privacy Compliant

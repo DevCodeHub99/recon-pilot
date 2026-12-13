@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "noEmit": false,
+    "outDir": ".test-dist",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": [
+    "src/lib/normalizer.ts",
+    "src/lib/reconciliation.ts",
+    "src/lib/flipkartApi.ts",
+    "src/types/settlement.ts",
+    "api/flipkart-proxy.ts",
+    "tests/**/*.ts"
+  ]
+}

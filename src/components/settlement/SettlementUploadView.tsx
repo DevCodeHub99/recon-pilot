@@ -1,6 +1,18 @@
 import React, { useState, useRef } from 'react';
 import { parseSettlementFile } from '../../lib/parser';
-import { SettlementRecord, ParseResult, AutoMappingSummary } from '../../types/settlement';
+import {
+  DEFAULT_API_CONFIG,
+  SAMPLE_FLIPKART_SANDBOX_PAYLOAD,
+  normalizeApiPayload,
+  syncFromApiProvider,
+  validateApiConfig
+} from '../../lib/flipkartApi';
+import {
+  SettlementRecord,
+  ParseResult,
+  AutoMappingSummary,
+  ApiProviderConfig
+} from '../../types/settlement';
 import { formatINR } from '../../lib/formatters';
 import {
   UploadCloud,
@@ -12,7 +24,11 @@ import {
   Sparkles,
   ArrowRight,
   Clock,
-  Layers
+  Layers,
+  Link2,
+  RefreshCw,
+  Settings,
+  FlaskConical
 } from 'lucide-react';
 
 interface SettlementUploadViewProps {
@@ -21,6 +37,9 @@ interface SettlementUploadViewProps {
   currentRecordsCount: number;
   masterCatalogCount?: number;
   autoMappingSummary?: AutoMappingSummary | null;
+  apiConfig?: ApiProviderConfig;
+  onUpdateApiConfig?: (config: ApiProviderConfig) => void;
+  onNavigateToSettings?: () => void;
   onNavigateToCosting?: (filter?: string) => void;
   onNavigateToDashboard?: () => void;
 }
@@ -31,9 +50,15 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
   currentRecordsCount,
   masterCatalogCount = 0,
   autoMappingSummary,
+  apiConfig = DEFAULT_API_CONFIG,
+  onUpdateApiConfig,
+  onNavigateToSettings,
   onNavigateToCosting,
   onNavigateToDashboard
 }) => {
+  const [sourceMode, setSourceMode] = useState<'excel' | 'api'>(
+    apiConfig?.enabled ? 'api' : 'excel'
+  );
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -82,8 +107,69 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       handleFileProcess(e.target.files[0]);
+      e.target.value = '';
     }
   };
+
+  const handleLiveApiSync = async () => {
+    setIsProcessing(true);
+    setParseError(null);
+    try {
+      const { parseResult, updatedConfig } = await syncFromApiProvider(apiConfig);
+      if (onUpdateApiConfig) {
+        onUpdateApiConfig(updatedConfig);
+      }
+      setLastReport(parseResult);
+      onImportSuccess(parseResult.records, parseResult, importMode);
+    } catch (err: any) {
+      const msg = err?.message || 'Live API sync failed.';
+      setParseError(msg);
+      if (onUpdateApiConfig) {
+        onUpdateApiConfig({
+          ...apiConfig,
+          lastSyncAt: new Date().toISOString(),
+          lastSyncStatus: 'ERROR',
+          lastSyncMessage: msg
+        });
+      }
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleSampleApiSync = () => {
+    setParseError(null);
+    try {
+      const normalized = normalizeApiPayload(SAMPLE_FLIPKART_SANDBOX_PAYLOAD, apiConfig);
+      const report: ParseResult = {
+        records: normalized.records,
+        sheets: ['API:SANDBOX_SAMPLE'],
+        selectedSheet: apiConfig.endpointPath,
+        detectedHeaderRow: 1,
+        columnMapping: {
+          orderId: apiConfig.fieldMapping.orderId,
+          orderItemId: apiConfig.fieldMapping.orderItemId,
+          sku: apiConfig.fieldMapping.sku,
+          saleAmount: apiConfig.fieldMapping.saleAmount,
+          bankSettlementValue: apiConfig.fieldMapping.bankSettlementValue
+        },
+        totalRows: normalized.totalRows,
+        validRows: normalized.validRows,
+        skippedRows: normalized.skippedRows,
+        duplicateRows: normalized.duplicateRows,
+        negativeSettlementRows: normalized.negativeSettlementRows,
+        returnRows: normalized.returnRows,
+        fileName: 'Flipkart Sandbox Sample Payload (API)',
+        fileSize: JSON.stringify(SAMPLE_FLIPKART_SANDBOX_PAYLOAD).length
+      };
+      setLastReport(report);
+      onImportSuccess(report.records, report, importMode);
+    } catch (err: any) {
+      setParseError(err?.message || 'Failed to normalize sample API payload.');
+    }
+  };
+
+  const apiValidationErrors = validateApiConfig(apiConfig);
 
   return (
     <div className="settlement-upload-view">
@@ -167,7 +253,47 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
       )}
 
       {/* Upload Box */}
-      <div className="upload-card">
+      <div className="upload-card" aria-busy={isProcessing}>
+        {/* Dual-Mode Data Source Switcher */}
+        <div
+          role="group"
+          aria-label="Settlement data source"
+          style={{
+            display: 'flex',
+            gap: 10,
+            marginBottom: 16,
+            borderBottom: '1px solid var(--border-subtle)',
+            paddingBottom: 14,
+            flexWrap: 'wrap',
+            justifyContent: 'center'
+          }}
+        >
+          <button
+            type="button"
+            aria-pressed={sourceMode === 'excel'}
+            className={`btn ${sourceMode === 'excel' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => {
+              setSourceMode('excel');
+              setParseError(null);
+            }}
+          >
+            <FileSpreadsheet size={16} aria-hidden="true" />
+            <span>Excel / CSV Report</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={sourceMode === 'api'}
+            className={`btn ${sourceMode === 'api' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => {
+              setSourceMode('api');
+              setParseError(null);
+            }}
+          >
+            <Link2 size={16} aria-hidden="true" />
+            <span>Live Flipkart / Custom API</span>
+          </button>
+        </div>
+
         {/* Import Mode Selector */}
         <div
           style={{
@@ -186,9 +312,10 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
           <div style={{ fontSize: 13, color: 'var(--text-primary)', fontWeight: 600 }}>
             Upload Mode:
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div role="group" aria-label="Upload mode" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button
               type="button"
+              aria-pressed={importMode === 'REPLACE'}
               className={`btn btn-sm ${importMode === 'REPLACE' ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => setImportMode('REPLACE')}
               style={{ fontSize: 12 }}
@@ -197,6 +324,7 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={importMode === 'APPEND'}
               className={`btn btn-sm ${importMode === 'APPEND' ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => setImportMode('APPEND')}
               style={{ fontSize: 12 }}
@@ -206,70 +334,166 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
           </div>
         </div>
 
-        <div
-          className={`drop-zone ${isDragging ? 'dragging' : ''}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.csv,.xls"
-            style={{ display: 'none' }}
-            onChange={handleFileChange}
-          />
+        {sourceMode === 'excel' ? (
+          <div
+            className={`drop-zone ${isDragging ? 'dragging' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.csv,.xls"
+              aria-label="Upload Flipkart settlement Excel or CSV file"
+              style={{ display: 'none' }}
+              onChange={handleFileChange}
+            />
 
-          <div className="drop-icon-wrap">
-            <UploadCloud size={32} />
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="Drop your Flipkart settlement Excel or CSV file here, or press Enter to browse"
+              onClick={() => !isProcessing && fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && !isProcessing) {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                cursor: isProcessing ? 'not-allowed' : 'pointer',
+                width: '100%'
+              }}
+            >
+              <div className="drop-icon-wrap">
+                <UploadCloud size={32} aria-hidden="true" />
+              </div>
+
+              <h3 className="drop-title" aria-live="polite">
+                {isProcessing ? 'Parsing Settlement Report…' : 'Drop your Flipkart Settlement Excel or CSV'}
+              </h3>
+
+              <p className="drop-hint">
+                Drag &amp; drop your official Flipkart settlement report here, or click to browse.
+                {masterCatalogCount > 0 && (
+                  <strong style={{ display: 'block', color: 'var(--primary)', marginTop: 4 }}>
+                    Your {masterCatalogCount.toLocaleString('en-IN')} saved SKU costs will auto-map instantly!
+                  </strong>
+                )}
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={isProcessing}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <FileSpreadsheet size={16} aria-hidden="true" />
+                <span>Browse Files (.xlsx, .csv)</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={isProcessing}
+                onClick={onResetDemo}
+              >
+                <Sparkles size={16} color="var(--primary)" aria-hidden="true" />
+                <span>Load Attached 1,250-Order Sample</span>
+              </button>
+            </div>
           </div>
+        ) : (
+          <div
+            style={{
+              padding: 28,
+              borderRadius: 'var(--radius-lg)',
+              border: '1px dashed var(--border-strong)',
+              backgroundColor: 'var(--bg-elevated)',
+              textAlign: 'center'
+            }}
+          >
+            <div className="drop-icon-wrap" style={{ margin: '0 auto 14px' }}>
+              <Link2 size={30} aria-hidden="true" />
+            </div>
+            <h3 className="drop-title" aria-live="polite">
+              {isProcessing ? 'Syncing Live API Data…' : 'Live API Settlement & Shipment Sync'}
+            </h3>
+            <p className="drop-hint" style={{ maxWidth: 620, margin: '8px auto 18px' }}>
+              Environment: <strong>{apiConfig.environment.toUpperCase()}</strong> • Endpoint:{' '}
+              <code>{apiConfig.httpMethod} {apiConfig.baseUrl}{apiConfig.endpointPath}</code>
+              {apiConfig.lastSyncAt && (
+                <span style={{ display: 'block', marginTop: 6, fontSize: 12 }}>
+                  Last sync: {new Date(apiConfig.lastSyncAt).toLocaleString()} — {apiConfig.lastSyncMessage}
+                </span>
+              )}
+            </p>
 
-          <h3 className="drop-title">
-            {isProcessing ? 'Parsing Settlement Report…' : 'Drop your Flipkart Settlement Excel or CSV'}
-          </h3>
-
-          <p className="drop-hint">
-            Drag &amp; drop your official Flipkart settlement report here, or click to browse.
-            {masterCatalogCount > 0 && (
-              <strong style={{ display: 'block', color: 'var(--primary)', marginTop: 4 }}>
-                Your {masterCatalogCount.toLocaleString('en-IN')} saved SKU costs will auto-map instantly!
-              </strong>
+            {apiValidationErrors.length > 0 && (
+              <div
+                role="status"
+                style={{
+                  maxWidth: 540,
+                  margin: '0 auto 16px',
+                  padding: '10px 14px',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--warning-subtle)',
+                  color: 'var(--warning-text)',
+                  fontSize: 12.5
+                }}
+              >
+                {apiValidationErrors[0]} Configure your credentials in Settings before syncing.
+              </div>
             )}
-          </p>
 
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button
-              className="btn btn-primary"
-              disabled={isProcessing}
-              onClick={(e) => {
-                e.stopPropagation();
-                fileInputRef.current?.click();
-              }}
-            >
-              <FileSpreadsheet size={16} />
-              <span>Browse Files (.xlsx, .csv)</span>
-            </button>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={isProcessing || apiValidationErrors.length > 0}
+                onClick={handleLiveApiSync}
+              >
+                <RefreshCw size={16} aria-hidden="true" />
+                <span>{isProcessing ? 'Syncing…' : 'Sync Live API Data'}</span>
+              </button>
 
-            <button
-              className="btn btn-secondary"
-              onClick={(e) => {
-                e.stopPropagation();
-                onResetDemo();
-              }}
-            >
-              <Sparkles size={16} color="var(--primary)" />
-              <span>Load Attached 1,250-Order Sample</span>
-            </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={isProcessing}
+                onClick={handleSampleApiSync}
+              >
+                <FlaskConical size={16} aria-hidden="true" />
+                <span>Test with Sandbox Sample</span>
+              </button>
+
+              {onNavigateToSettings && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={onNavigateToSettings}
+                >
+                  <Settings size={16} aria-hidden="true" />
+                  <span>Configure API in Settings</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Error message */}
         {parseError && (
           <div
+            role="alert"
             style={{
               marginTop: 18,
               padding: '12px 20px',
@@ -283,7 +507,7 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
               fontSize: 13
             }}
           >
-            <AlertCircle size={18} style={{ flexShrink: 0 }} />
+            <AlertCircle size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
             <span>{parseError}</span>
           </div>
         )}
@@ -374,9 +598,9 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Target Internal Field</th>
-                    <th>Matched Flipkart Header</th>
-                    <th>Status</th>
+                    <th scope="col">Target Internal Field</th>
+                    <th scope="col">Matched Flipkart Header</th>
+                    <th scope="col">Status</th>
                   </tr>
                 </thead>
                 <tbody>
