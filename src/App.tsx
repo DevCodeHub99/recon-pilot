@@ -17,7 +17,8 @@ import {
   DisputeClaimStatus,
   AutoMappingSummary,
   ImportMode,
-  ApiProviderConfig
+  ApiProviderConfig,
+  DatasetOrigin
 } from './types/settlement';
 
 import {
@@ -39,11 +40,12 @@ import {
   saveStoredSettings,
   loadApiConfig,
   saveApiConfig,
-  resetToDemoDataset,
+  loadDatasetOrigin,
+  saveDatasetOrigin,
   clearStoredOrdersOnly,
   clearAllStoredData
 } from './lib/storage';
-import { DEFAULT_API_CONFIG } from './lib/flipkartApi';
+import { DEFAULT_API_CONFIG, syncFromApiProvider } from './lib/flipkartApi';
 
 export const App: React.FC = () => {
   const [currentRoute, setCurrentRoute] = useState<NavRoute>('dashboard');
@@ -60,6 +62,9 @@ export const App: React.FC = () => {
   const [disputeClaims, setDisputeClaims] = useState<Record<string, DisputeClaimStatus>>({});
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [apiConfig, setApiConfig] = useState<ApiProviderConfig>(DEFAULT_API_CONFIG);
+  const [datasetOrigin, setDatasetOrigin] = useState<DatasetOrigin>('empty');
+  const [isSyncingApi, setIsSyncingApi] = useState(false);
+  const [apiSyncError, setApiSyncError] = useState<string | null>(null);
   const [autoMappingSummary, setAutoMappingSummary] = useState<AutoMappingSummary | null>(null);
 
   // Modal audit state
@@ -69,15 +74,28 @@ export const App: React.FC = () => {
   useEffect(() => {
     async function init() {
       try {
-        const [savedOrders, savedCatalog, savedClaims, savedSettings, savedApiConfig] = await Promise.all([
-          loadStoredOrders(),
+        const [savedCatalog, savedClaims, savedSettings, savedApiConfig, savedOrigin] = await Promise.all([
           loadMasterSkuCatalog(),
           loadDisputeClaims(),
           loadStoredSettings(),
-          loadApiConfig()
+          loadApiConfig(),
+          loadDatasetOrigin()
         ]);
 
+        let savedOrders = await loadStoredOrders();
+        let activeOrigin: DatasetOrigin =
+          savedOrders.length === 0 ? 'empty' : savedOrigin;
+
+        // Clear any legacy demo data from earlier sessions so only real user data is shown
+        if (activeOrigin === 'demo') {
+          savedOrders = [];
+          activeOrigin = 'empty';
+          await saveStoredOrders([]);
+          await saveDatasetOrigin('empty');
+        }
+
         setOrders(savedOrders);
+        setDatasetOrigin(activeOrigin);
         setSkuCosts(savedCatalog);
         setDisputeClaims(savedClaims);
         setSettings(savedSettings);
@@ -173,9 +191,17 @@ export const App: React.FC = () => {
   };
 
   const handleImportSuccess = (newRecords: SettlementRecord[], report: ParseResult, mode: 'REPLACE' | 'APPEND' = 'REPLACE') => {
+    const incomingOrigin: DatasetOrigin = report.sheets?.[0]?.startsWith('API:') ? 'api' : 'excel';
     let finalRecords: SettlementRecord[] = [];
 
-    if (mode === 'APPEND') {
+    // Only append when existing data is from the same real source (never mix demo data with live/excel)
+    const canAppend =
+      mode === 'APPEND' &&
+      datasetOrigin !== 'demo' &&
+      datasetOrigin !== 'empty' &&
+      datasetOrigin === incomingOrigin;
+
+    if (canAppend) {
       // Deduplicate orders by orderId + orderItemId
       const map = new Map<string, SettlementRecord>();
       for (const o of orders) {
@@ -191,6 +217,8 @@ export const App: React.FC = () => {
 
     setOrders(finalRecords);
     saveStoredOrders(finalRecords);
+    setDatasetOrigin(incomingOrigin);
+    saveDatasetOrigin(incomingOrigin);
 
     // Analyze auto-mapping against Master SKU Catalog
     const mapping = analyzeAutoMapping(finalRecords, skuCosts);
@@ -202,20 +230,10 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleResetDemo = async () => {
-    setIsLoading(true);
-    const { orders: demoOrders, skuCosts: demoCosts } = await resetToDemoDataset();
-    setOrders(demoOrders);
-    setSkuCosts(demoCosts);
-    const mapping = analyzeAutoMapping(demoOrders, demoCosts);
-    setAutoMappingSummary(mapping);
-    setIsLoading(false);
-    alert('Attached Flipkart sample dataset reloaded successfully (1,250 transactions)!');
-  };
-
   const handleClearOrdersOnly = async () => {
     await clearStoredOrdersOnly();
     setOrders([]);
+    setDatasetOrigin('empty');
     setAutoMappingSummary(null);
     alert('Settlement orders cleared. Your Master SKU Cost & Tax Catalog remains safely preserved in your browser!');
   };
@@ -223,6 +241,7 @@ export const App: React.FC = () => {
   const handleClearData = async () => {
     await clearAllStoredData();
     setOrders([]);
+    setDatasetOrigin('empty');
     setSkuCosts({});
     setDisputeClaims({});
     setAutoMappingSummary(null);
@@ -237,6 +256,31 @@ export const App: React.FC = () => {
   const handleUpdateApiConfig = (newApiConfig: ApiProviderConfig) => {
     setApiConfig(newApiConfig);
     saveApiConfig(newApiConfig);
+    setApiSyncError(null);
+
+    // Switching to Live API mode immediately clears any dummy demo dataset so only live data is shown
+    if (newApiConfig.enabled && datasetOrigin === 'demo') {
+      setOrders([]);
+      saveStoredOrders([]);
+      setDatasetOrigin('empty');
+      saveDatasetOrigin('empty');
+      setAutoMappingSummary(null);
+    }
+  };
+
+  const handleDashboardApiSync = async () => {
+    setIsSyncingApi(true);
+    setApiSyncError(null);
+    try {
+      const { parseResult, updatedConfig } = await syncFromApiProvider(apiConfig);
+      setApiConfig(updatedConfig);
+      saveApiConfig(updatedConfig);
+      handleImportSuccess(parseResult.records, parseResult, 'REPLACE');
+    } catch (err: any) {
+      setApiSyncError(err?.message || 'Live API sync failed.');
+    } finally {
+      setIsSyncingApi(false);
+    }
   };
 
   const handleNavigate = (route: NavRoute, options?: { tab?: string; costingFilter?: 'ALL' | 'CONFIGURED' | 'UNCONFIGURED' }) => {
@@ -295,8 +339,9 @@ export const App: React.FC = () => {
           onSearchChange={setSearchQuery}
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          onResetDemo={handleResetDemo}
           totalOrdersCount={orders.length}
+          datasetOrigin={datasetOrigin}
+          apiEnabled={apiConfig.enabled}
         />
 
         <main className="page-wrapper">
@@ -307,13 +352,16 @@ export const App: React.FC = () => {
               skuMetrics={skuMetrics}
               onSelectOrder={setAuditOrder}
               onNavigate={handleNavigate}
+              apiEnabled={apiConfig.enabled}
+              isSyncingApi={isSyncingApi}
+              apiSyncError={apiSyncError}
+              onSyncApiNow={handleDashboardApiSync}
             />
           )}
 
           {currentRoute === 'settlement' && (
             <SettlementUploadView
               onImportSuccess={handleImportSuccess}
-              onResetDemo={handleResetDemo}
               currentRecordsCount={orders.length}
               masterCatalogCount={Object.keys(skuCosts).length}
               autoMappingSummary={autoMappingSummary}
@@ -349,6 +397,7 @@ export const App: React.FC = () => {
               onBulkUpdateCosts={handleBulkUpdateCosts}
               defaultCost={settings.defaultLandedCost}
               initialFilter={costingInitialFilter}
+              onNavigateToAnalytics={() => handleNavigate('analytics')}
             />
           )}
 
@@ -368,7 +417,6 @@ export const App: React.FC = () => {
               onUpdateSettings={handleUpdateSettings}
               apiConfig={apiConfig}
               onUpdateApiConfig={handleUpdateApiConfig}
-              onResetDemo={handleResetDemo}
               onClearOrdersOnly={handleClearOrdersOnly}
               onClearData={handleClearData}
             />

@@ -71,6 +71,7 @@ export interface ReconciledOrder extends SettlementRecord {
 
 export type DisputeClaimStatus = 'NEW' | 'CLAIM_RAISED' | 'UNDER_REVIEW' | 'RESOLVED';
 export type ImportMode = 'REPLACE' | 'APPEND';
+export type DatasetOrigin = 'demo' | 'excel' | 'api' | 'empty';
 
 export interface MasterSkuCatalogEntry {
   sku: string;
@@ -292,6 +293,7 @@ export interface ApiProviderConfig {
   httpMethod: 'GET' | 'POST';
   requestBodyJson?: string;
   customHeadersJson?: string;
+  maxPages?: number;
   fieldMapping: ApiFieldMapping;
   lastSyncAt?: string;
   lastSyncStatus?: 'SUCCESS' | 'ERROR';

@@ -122,7 +122,7 @@ describe('flipkartApi', () => {
         neftType: undefined,
         paymentDate: '2026-12-10',
         bankSettlementValue: 382.5,
-        saleAmount: 499,
+        saleAmount: 382.5,
         marketplaceFee: 116.5,
         taxes: 18.2,
         refund: 0,
@@ -148,7 +148,7 @@ describe('flipkartApi', () => {
       assert.equal(outcome.records[1].orderItemId, 'OI432100002');
       assert.equal(outcome.records[1].sku, 'D3_BLK');
       assert.equal(outcome.records[1].quantity, 2);
-      assert.equal(outcome.records[1].saleAmount, 898);
+      assert.equal(outcome.records[1].saleAmount, 675);
       assert.equal(outcome.records[1].bankSettlementValue, 675);
       assert.equal(outcome.records[1].marketplaceFee, 190.8);
       assert.equal(outcome.records[1].neftId, 'FK-SBX-SHP-1001');

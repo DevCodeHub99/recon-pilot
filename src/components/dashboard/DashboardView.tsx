@@ -15,7 +15,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
-  ArrowRight
+  ArrowRight,
+  Link2,
+  RefreshCw,
+  UploadCloud,
+  Settings
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -39,6 +43,10 @@ interface DashboardViewProps {
   skuMetrics: SkuMetric[];
   onSelectOrder: (order: ReconciledOrder) => void;
   onNavigate: (route: NavRoute, options?: { tab?: string }) => void;
+  apiEnabled?: boolean;
+  isSyncingApi?: boolean;
+  apiSyncError?: string | null;
+  onSyncApiNow?: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -46,7 +54,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   summary,
   skuMetrics,
   onSelectOrder,
-  onNavigate
+  onNavigate,
+  apiEnabled = false,
+  isSyncingApi = false,
+  apiSyncError = null,
+  onSyncApiNow
 }) => {
   const [profitMode, setProfitMode] = React.useState<'accounting' | 'cashflow'>('accounting');
 
@@ -108,6 +120,90 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="dashboard-view">
+      {orders.length === 0 && (
+        <div
+          style={{
+            marginBottom: 24,
+            padding: 24,
+            borderRadius: 'var(--radius-lg)',
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--primary)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: '50%',
+                backgroundColor: 'var(--primary-subtle)',
+                color: 'var(--primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}
+            >
+              {apiEnabled ? <Link2 size={22} /> : <UploadCloud size={22} />}
+            </div>
+            <div>
+              <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>
+                {apiEnabled
+                  ? 'Live API Mode Active — No Orders Synced Yet'
+                  : 'No Settlement Orders Loaded'}
+              </h2>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                {apiEnabled
+                  ? 'Click Sync Live API Now to fetch your live Flipkart orders.'
+                  : 'Upload a Flipkart .xlsx/.csv settlement report or enable Live API Mode in Settings.'}
+              </p>
+              {apiSyncError && (
+                <p role="alert" style={{ fontSize: 12.5, color: 'var(--danger-text)', marginTop: 6 }}>
+                  {apiSyncError}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {apiEnabled && onSyncApiNow && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onSyncApiNow}
+                disabled={isSyncingApi}
+              >
+                <RefreshCw size={15} />
+                <span>{isSyncingApi ? 'Syncing Live API…' : 'Sync Live API Now'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onNavigate('settlement')}
+            >
+              <UploadCloud size={15} />
+              <span>Settlement Upload</span>
+            </button>
+            {apiEnabled && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => onNavigate('settings')}
+              >
+                <Settings size={15} />
+                <span>API Settings</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Executive Financial Summary Grid - 5 Industry-Standard KPIs */}
       <section className="metrics-grid" style={{ marginBottom: 24 }}>
         <MetricCard

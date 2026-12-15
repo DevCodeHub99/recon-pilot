@@ -20,7 +20,7 @@ export const DEFAULT_FIELD_MAPPINGS: Record<ApiDataPreset, ApiFieldMapping> = {
     orderId: 'orderId',
     orderItemId: 'orderItemId',
     sku: 'sku',
-    saleAmount: 'priceComponents.sellingPrice',
+    saleAmount: 'priceComponents.totalPrice',
     bankSettlementValue: 'priceComponents.totalPrice',
     commission: 'commission',
     fixedFee: 'fixedFee',
@@ -91,7 +91,7 @@ export const PRESET_DEFAULTS: Record<
       {
         filter: {
           type: 'postDispatch',
-          states: ['DELIVERED', 'RETURN_REQUESTED', 'RETURNED']
+          states: ['SHIPPED', 'DELIVERED']
         },
         pagination: {
           pageSize: 20
@@ -130,6 +130,7 @@ export const DEFAULT_API_CONFIG: ApiProviderConfig = {
   httpMethod: PRESET_DEFAULTS.flipkart_v3_shipments.httpMethod,
   requestBodyJson: PRESET_DEFAULTS.flipkart_v3_shipments.requestBodyJson,
   customHeadersJson: '',
+  maxPages: 10,
   fieldMapping: { ...DEFAULT_FIELD_MAPPINGS.flipkart_v3_shipments }
 };
 
@@ -187,9 +188,12 @@ async function performTransportFetch(
     });
 
     const text = await proxyRes.text();
-    if (proxyRes.status === 404 || (proxyRes.status >= 400 && text.trim().startsWith('<'))) {
+    const isHtml =
+      text.trim().startsWith('<') ||
+      (proxyRes.headers.get('content-type') || '').toLowerCase().includes('text/html');
+    if (proxyRes.status === 404 && (isHtml || !text.trim())) {
       throw new Error(
-        'Built-in /api/flipkart-proxy is unavailable on static-only hosting. Deploy on Vercel/Node or switch Transport Mode to Custom Proxy URL or Direct Fetch.'
+        'Built-in /api/flipkart-proxy is unavailable on static-only hosting (or restart npm run dev if running locally).'
       );
     }
     return { status: proxyRes.status, text };
@@ -370,7 +374,11 @@ export function normalizeApiPayload(
           ...parent,
           ...orderItem,
           shipmentId: parent.shipmentId,
-          dispatchDate: parent.dispatchDate || orderItem.dispatchDate
+          dispatchDate:
+            parent.dispatchDate ||
+            orderItem.dispatchDate ||
+            parent.updatedAt ||
+            parent.dispatchByDate
         });
       }
     } else {
@@ -405,9 +413,12 @@ export function normalizeApiPayload(
 
 async function executeApiRequest(
   config: ApiProviderConfig,
-  bearerToken: string
+  bearerToken: string,
+  overrideUrl?: string,
+  overrideMethod?: 'GET' | 'POST'
 ): Promise<{ status: number; json: unknown }> {
-  const targetUrl = resolveTargetUrl(config.baseUrl, config.endpointPath);
+  const targetUrl = overrideUrl || resolveTargetUrl(config.baseUrl, config.endpointPath);
+  const method = overrideMethod || config.httpMethod;
   const customHeaders: Record<string, string> =
     config.customHeadersJson && config.customHeadersJson.trim()
       ? JSON.parse(config.customHeadersJson)
@@ -420,9 +431,9 @@ async function executeApiRequest(
   };
 
   let body: string | undefined;
-  if (config.httpMethod === 'POST') {
+  if (method === 'POST') {
     headers['Content-Type'] = headers['Content-Type'] || 'application/json';
-    if (config.requestBodyJson && config.requestBodyJson.trim()) {
+    if (!overrideUrl && config.requestBodyJson && config.requestBodyJson.trim()) {
       body = config.requestBodyJson;
     }
   }
@@ -430,7 +441,7 @@ async function executeApiRequest(
   const { status, text } = await performTransportFetch(
     config,
     targetUrl,
-    config.httpMethod,
+    method,
     headers,
     body
   );
@@ -496,7 +507,37 @@ export async function syncFromApiProvider(config: ApiProviderConfig): Promise<{
     throw new Error(`API request failed (${status}): ${errMsg}`);
   }
 
-  const normalized = normalizeApiPayload(json, config);
+  // Follow Flipkart cursor pagination (hasMore + nextPageUrl) up to user-configured maxPages
+  let mergedJson: any = json;
+  if (
+    json &&
+    typeof json === 'object' &&
+    Array.isArray((json as any).shipments) &&
+    (json as any).hasMore &&
+    typeof (json as any).nextPageUrl === 'string'
+  ) {
+    const allShipments = [...(json as any).shipments];
+    let nextUrl: string | undefined = (json as any).nextPageUrl;
+    let page = 1;
+    const maxPages = Math.max(1, Math.min(100, Number(config.maxPages) || 10));
+
+    while (nextUrl && page < maxPages) {
+      const resolvedNext = nextUrl.startsWith('http')
+        ? nextUrl
+        : resolveTargetUrl(config.baseUrl, nextUrl);
+      const nextRes = await executeApiRequest(config, activeToken, resolvedNext, 'GET');
+      if (nextRes.status < 200 || nextRes.status >= 300) break;
+      const nextObj = nextRes.json as any;
+      if (!nextObj || !Array.isArray(nextObj.shipments) || nextObj.shipments.length === 0) break;
+      allShipments.push(...nextObj.shipments);
+      nextUrl = nextObj.hasMore && typeof nextObj.nextPageUrl === 'string' ? nextObj.nextPageUrl : undefined;
+      page++;
+    }
+
+    mergedJson = { ...(json as any), shipments: allShipments };
+  }
+
+  const normalized = normalizeApiPayload(mergedJson, config);
   const nowIso = new Date().toISOString();
 
   const updatedConfig: ApiProviderConfig = {

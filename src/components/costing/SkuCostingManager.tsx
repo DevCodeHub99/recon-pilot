@@ -33,6 +33,7 @@ interface SkuCostingManagerProps {
   onBulkUpdateCosts: (costs: Record<string, any>) => void;
   defaultCost: number;
   initialFilter?: 'ALL' | 'CONFIGURED' | 'UNCONFIGURED';
+  onNavigateToAnalytics?: () => void;
 }
 
 export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
@@ -41,7 +42,8 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
   onUpdateCost,
   onBulkUpdateCosts,
   defaultCost,
-  initialFilter = 'ALL'
+  initialFilter = 'ALL',
+  onNavigateToAnalytics
 }) => {
   const [search, setSearch] = useState('');
   const [tabFilter, setTabFilter] = useState<'ALL' | 'CONFIGURED' | 'UNCONFIGURED'>(initialFilter);
@@ -362,6 +364,18 @@ export const SkuCostingManager: React.FC<SkuCostingManagerProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          {onNavigateToAnalytics && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onNavigateToAnalytics}
+              style={{ padding: '6px 12px' }}
+            >
+              <TrendingUp size={14} />
+              <span>View SKU P&amp;L</span>
+              <ArrowRight size={14} />
+            </button>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
               Bulk Cost:

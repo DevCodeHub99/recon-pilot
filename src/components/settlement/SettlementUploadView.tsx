@@ -2,8 +2,6 @@ import React, { useState, useRef } from 'react';
 import { parseSettlementFile } from '../../lib/parser';
 import {
   DEFAULT_API_CONFIG,
-  SAMPLE_FLIPKART_SANDBOX_PAYLOAD,
-  normalizeApiPayload,
   syncFromApiProvider,
   validateApiConfig
 } from '../../lib/flipkartApi';
@@ -21,19 +19,16 @@ import {
   AlertCircle,
   ShieldCheck,
   RotateCcw,
-  Sparkles,
   ArrowRight,
   Clock,
   Layers,
   Link2,
   RefreshCw,
-  Settings,
-  FlaskConical
+  Settings
 } from 'lucide-react';
 
 interface SettlementUploadViewProps {
   onImportSuccess: (records: SettlementRecord[], report: ParseResult, mode: 'REPLACE' | 'APPEND') => void;
-  onResetDemo: () => void;
   currentRecordsCount: number;
   masterCatalogCount?: number;
   autoMappingSummary?: AutoMappingSummary | null;
@@ -46,7 +41,6 @@ interface SettlementUploadViewProps {
 
 export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
   onImportSuccess,
-  onResetDemo,
   currentRecordsCount,
   masterCatalogCount = 0,
   autoMappingSummary,
@@ -134,38 +128,6 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
       }
     } finally {
       setIsProcessing(false);
-    }
-  };
-
-  const handleSampleApiSync = () => {
-    setParseError(null);
-    try {
-      const normalized = normalizeApiPayload(SAMPLE_FLIPKART_SANDBOX_PAYLOAD, apiConfig);
-      const report: ParseResult = {
-        records: normalized.records,
-        sheets: ['API:SANDBOX_SAMPLE'],
-        selectedSheet: apiConfig.endpointPath,
-        detectedHeaderRow: 1,
-        columnMapping: {
-          orderId: apiConfig.fieldMapping.orderId,
-          orderItemId: apiConfig.fieldMapping.orderItemId,
-          sku: apiConfig.fieldMapping.sku,
-          saleAmount: apiConfig.fieldMapping.saleAmount,
-          bankSettlementValue: apiConfig.fieldMapping.bankSettlementValue
-        },
-        totalRows: normalized.totalRows,
-        validRows: normalized.validRows,
-        skippedRows: normalized.skippedRows,
-        duplicateRows: normalized.duplicateRows,
-        negativeSettlementRows: normalized.negativeSettlementRows,
-        returnRows: normalized.returnRows,
-        fileName: 'Flipkart Sandbox Sample Payload (API)',
-        fileSize: JSON.stringify(SAMPLE_FLIPKART_SANDBOX_PAYLOAD).length
-      };
-      setLastReport(report);
-      onImportSuccess(report.records, report, importMode);
-    } catch (err: any) {
-      setParseError(err?.message || 'Failed to normalize sample API payload.');
     }
   };
 
@@ -400,16 +362,6 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
                 <FileSpreadsheet size={16} aria-hidden="true" />
                 <span>Browse Files (.xlsx, .csv)</span>
               </button>
-
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={isProcessing}
-                onClick={onResetDemo}
-              >
-                <Sparkles size={16} color="var(--primary)" aria-hidden="true" />
-                <span>Load Attached 1,250-Order Sample</span>
-              </button>
             </div>
           </div>
         ) : (
@@ -431,6 +383,11 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
             <p className="drop-hint" style={{ maxWidth: 620, margin: '8px auto 18px' }}>
               Environment: <strong>{apiConfig.environment.toUpperCase()}</strong> • Endpoint:{' '}
               <code>{apiConfig.httpMethod} {apiConfig.baseUrl}{apiConfig.endpointPath}</code>
+              {apiConfig.preset === 'flipkart_v3_shipments' && (
+                <span style={{ display: 'block', marginTop: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Note: Shipments v3 syncs live orders, SKUs, quantities, and selling prices. For exact commission/shipping/fixed-fee deductions and payout gaps, import your Flipkart Settlement Excel/CSV.
+                </span>
+              )}
               {apiConfig.lastSyncAt && (
                 <span style={{ display: 'block', marginTop: 6, fontSize: 12 }}>
                   Last sync: {new Date(apiConfig.lastSyncAt).toLocaleString()} — {apiConfig.lastSyncMessage}
@@ -464,16 +421,6 @@ export const SettlementUploadView: React.FC<SettlementUploadViewProps> = ({
               >
                 <RefreshCw size={16} aria-hidden="true" />
                 <span>{isProcessing ? 'Syncing…' : 'Sync Live API Data'}</span>
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={isProcessing}
-                onClick={handleSampleApiSync}
-              >
-                <FlaskConical size={16} aria-hidden="true" />
-                <span>Test with Sandbox Sample</span>
               </button>
 
               {onNavigateToSettings && (

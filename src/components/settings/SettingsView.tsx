@@ -14,7 +14,6 @@ interface SettingsViewProps {
   onUpdateSettings: (newSettings: AppSettings) => void;
   apiConfig: ApiProviderConfig;
   onUpdateApiConfig: (newConfig: ApiProviderConfig) => void;
-  onResetDemo: () => void;
   onClearOrdersOnly?: () => void;
   onClearData: () => void;
 }
@@ -24,7 +23,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateSettings,
   apiConfig,
   onUpdateApiConfig,
-  onResetDemo,
   onClearOrdersOnly,
   onClearData
 }) => {
@@ -182,22 +180,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="settings-section">
         <h3 className="settings-section-title">Data &amp; Cache Management</h3>
         <div className="settings-section-desc">
-          Manage local storage and reload the attached Flipkart demo dataset.
-        </div>
-
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <h4>Reload Attached Flipkart Sample Dataset</h4>
-            <p>
-              Restores the 1,250 actual order records from the attached workbook with initial watch SKU landed costs.
-            </p>
-          </div>
-          <div>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onResetDemo}>
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>Reload Sample Data</span>
-            </button>
-          </div>
+          Manage local browser storage for imported settlements and your Master SKU Cost Catalog.
         </div>
 
         {onClearOrdersOnly && (

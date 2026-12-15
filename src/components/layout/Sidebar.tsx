@@ -119,7 +119,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Icon size={18} strokeWidth={isActive ? 2.3 : 1.8} />
               {!isCollapsed && <span>{item.label}</span>}
               {!isCollapsed && item.badge && (
-                <span className="nav-item-badge">{item.badge}</span>
+                <span
+                  className="nav-item-badge"
+                  style={
+                    item.badgeType === 'info'
+                      ? {
+                          backgroundColor: 'var(--primary-subtle)',
+                          color: 'var(--primary)'
+                        }
+                      : item.badgeType === 'warning'
+                      ? {
+                          backgroundColor: 'var(--warning-subtle)',
+                          color: 'var(--warning-text)'
+                        }
+                      : undefined
+                  }
+                >
+                  {item.badge}
+                </span>
               )}
             </button>
           );

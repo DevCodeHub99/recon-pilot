@@ -4,14 +4,15 @@ import {
   AppSettings,
   MasterSkuCatalogEntry,
   DisputeClaimStatus,
-  ApiProviderConfig
+  ApiProviderConfig,
+  DatasetOrigin
 } from '../types/settlement';
 import { DEFAULT_SETTINGS } from './reconciliation';
-import { DEFAULT_API_CONFIG } from './flipkartApi';
-import seedDataRaw from './seedData.json';
+import { DEFAULT_API_CONFIG, PRESET_DEFAULTS } from './flipkartApi';
 
 const STORAGE_KEYS = {
   ORDERS: 'reconpilot_settlement_orders_v1',
+  DATASET_ORIGIN: 'reconpilot_dataset_origin_v1',
   SKU_COSTS: 'reconpilot_sku_costs_v1',
   MASTER_SKU_CATALOG: 'reconpilot_master_sku_catalog_v2',
   DISPUTE_CLAIMS: 'reconpilot_dispute_claims_v1',
@@ -20,19 +21,25 @@ const STORAGE_KEYS = {
   LAST_IMPORT_REPORT: 'reconpilot_last_import_report_v1'
 };
 
-const DEFAULT_INITIAL_SKU_COSTS: Record<string, number> = {
-  'D7 Men-Watches': 70,
-  'D3 Men-Watches': 70,
-  'D3_GLD': 75,
-  'D3_BLK': 75,
-  'D3_GRN': 75,
-  'D7_GLD': 72,
-  'D7_WHT': 72,
-  'D7_GRN': 72,
-  'NEW D11': 80,
-  'NEW D8': 78,
-  'ZAPTOE_D22': 85
-};
+export async function loadDatasetOrigin(): Promise<DatasetOrigin> {
+  try {
+    const origin = await get<DatasetOrigin>(STORAGE_KEYS.DATASET_ORIGIN);
+    if (origin === 'excel' || origin === 'api' || origin === 'empty') {
+      return origin;
+    }
+    return 'empty';
+  } catch {
+    return 'empty';
+  }
+}
+
+export async function saveDatasetOrigin(origin: DatasetOrigin): Promise<void> {
+  try {
+    await set(STORAGE_KEYS.DATASET_ORIGIN, origin);
+  } catch (err) {
+    console.error('Failed to save dataset origin to IndexedDB', err);
+  }
+}
 
 export async function loadStoredOrders(): Promise<SettlementRecord[]> {
   try {
@@ -40,13 +47,11 @@ export async function loadStoredOrders(): Promise<SettlementRecord[]> {
     if (data && Array.isArray(data) && data.length > 0) {
       return data;
     }
-    // Fallback: seed data from the attached Flipkart file!
-    const seed = seedDataRaw as SettlementRecord[];
-    await set(STORAGE_KEYS.ORDERS, seed);
-    return seed;
+    await set(STORAGE_KEYS.DATASET_ORIGIN, 'empty');
+    return [];
   } catch (err) {
-    console.warn('Failed to load orders from IndexedDB, using seed data fallback', err);
-    return seedDataRaw as SettlementRecord[];
+    console.warn('Failed to load orders from IndexedDB', err);
+    return [];
   }
 }
 
@@ -72,7 +77,7 @@ export async function loadMasterSkuCatalog(): Promise<Record<string, MasterSkuCa
     // Check v1 legacy storage for migration
     const legacy = await get<Record<string, any>>(STORAGE_KEYS.SKU_COSTS);
     const initial: Record<string, MasterSkuCatalogEntry> = {};
-    const sourceData = legacy && Object.keys(legacy).length > 0 ? legacy : DEFAULT_INITIAL_SKU_COSTS;
+    const sourceData = legacy && Object.keys(legacy).length > 0 ? legacy : {};
 
     for (const [sku, val] of Object.entries(sourceData)) {
       if (typeof val === 'number') {
@@ -95,21 +100,13 @@ export async function loadMasterSkuCatalog(): Promise<Record<string, MasterSkuCa
       }
     }
 
-    await set(STORAGE_KEYS.MASTER_SKU_CATALOG, initial);
+    if (Object.keys(initial).length > 0) {
+      await set(STORAGE_KEYS.MASTER_SKU_CATALOG, initial);
+    }
     return initial;
   } catch (err) {
-    console.warn('Failed to load Master SKU Catalog from IndexedDB, using default catalog', err);
-    const fallback: Record<string, MasterSkuCatalogEntry> = {};
-    for (const [sku, cost] of Object.entries(DEFAULT_INITIAL_SKU_COSTS)) {
-      fallback[sku] = {
-        sku,
-        landedCost: cost,
-        gstRate: 0.18,
-        updatedAt: new Date().toISOString(),
-        source: 'default'
-      };
-    }
-    return fallback;
+    console.warn('Failed to load Master SKU Catalog from IndexedDB', err);
+    return {};
   }
 }
 
@@ -178,7 +175,7 @@ export async function loadApiConfig(): Promise<ApiProviderConfig> {
   try {
     const saved = await get<ApiProviderConfig>(STORAGE_KEYS.API_CONFIG);
     if (saved) {
-      return {
+      const merged: ApiProviderConfig = {
         ...DEFAULT_API_CONFIG,
         ...saved,
         fieldMapping: {
@@ -186,6 +183,28 @@ export async function loadApiConfig(): Promise<ApiProviderConfig> {
           ...(saved.fieldMapping || {})
         }
       };
+
+      // Auto-heal stale Flipkart v3 shipment states & priceComponents mapping
+      if (merged.preset === 'flipkart_v3_shipments') {
+        let changed = false;
+        if (
+          merged.requestBodyJson &&
+          (merged.requestBodyJson.includes('RETURNED') ||
+            merged.requestBodyJson.includes('RETURN_REQUESTED'))
+        ) {
+          merged.requestBodyJson = PRESET_DEFAULTS.flipkart_v3_shipments.requestBodyJson;
+          changed = true;
+        }
+        if (merged.fieldMapping?.saleAmount === 'priceComponents.sellingPrice') {
+          merged.fieldMapping.saleAmount = 'priceComponents.totalPrice';
+          changed = true;
+        }
+        if (changed) {
+          await set(STORAGE_KEYS.API_CONFIG, merged);
+        }
+      }
+
+      return merged;
     }
     return { ...DEFAULT_API_CONFIG };
   } catch (err) {
@@ -202,35 +221,13 @@ export async function saveApiConfig(config: ApiProviderConfig): Promise<void> {
   }
 }
 
-export async function resetToDemoDataset(): Promise<{
-  orders: SettlementRecord[];
-  skuCosts: Record<string, MasterSkuCatalogEntry>;
-}> {
-  const seed = seedDataRaw as SettlementRecord[];
-  const initial: Record<string, MasterSkuCatalogEntry> = {};
-  for (const [sku, cost] of Object.entries(DEFAULT_INITIAL_SKU_COSTS)) {
-    initial[sku] = {
-      sku,
-      landedCost: cost,
-      gstRate: 0.18,
-      updatedAt: new Date().toISOString(),
-      source: 'default'
-    };
-  }
-  await set(STORAGE_KEYS.ORDERS, seed);
-  await set(STORAGE_KEYS.MASTER_SKU_CATALOG, initial);
-  return {
-    orders: seed,
-    skuCosts: initial
-  };
-}
-
 /**
  * Clear ONLY settlement orders, keeping the Master SKU Cost Catalog intact!
  * Sellers will NOT lose their 2,100+ product landed costs when uploading a new month.
  */
 export async function clearStoredOrdersOnly(): Promise<void> {
   await del(STORAGE_KEYS.ORDERS);
+  await set(STORAGE_KEYS.DATASET_ORIGIN, 'empty');
   await del(STORAGE_KEYS.LAST_IMPORT_REPORT);
 }
 
@@ -239,6 +236,7 @@ export async function clearStoredOrdersOnly(): Promise<void> {
  */
 export async function clearAllStoredData(): Promise<void> {
   await del(STORAGE_KEYS.ORDERS);
+  await del(STORAGE_KEYS.DATASET_ORIGIN);
   await del(STORAGE_KEYS.SKU_COSTS);
   await del(STORAGE_KEYS.MASTER_SKU_CATALOG);
   await del(STORAGE_KEYS.DISPUTE_CLAIMS);

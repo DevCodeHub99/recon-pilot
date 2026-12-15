@@ -5,9 +5,12 @@ import {
   Moon,
   RotateCcw,
   FileSpreadsheet,
+  Link2,
+  FlaskConical,
   X
 } from 'lucide-react';
 import { NavRoute } from './Sidebar';
+import { DatasetOrigin } from '../../types/settlement';
 
 interface HeaderProps {
   currentRoute: NavRoute;
@@ -15,8 +18,9 @@ interface HeaderProps {
   onSearchChange: (q: string) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
-  onResetDemo: () => void;
   totalOrdersCount: number;
+  datasetOrigin?: DatasetOrigin;
+  apiEnabled?: boolean;
 }
 
 const ROUTE_TITLES: Record<NavRoute, { title: string; subtitle: string }> = {
@@ -52,8 +56,9 @@ export const Header: React.FC<HeaderProps> = ({
   onSearchChange,
   theme,
   onToggleTheme,
-  onResetDemo,
-  totalOrdersCount
+  totalOrdersCount,
+  datasetOrigin = 'empty',
+  apiEnabled = false
 }) => {
   const { title, subtitle } = ROUTE_TITLES[currentRoute] || ROUTE_TITLES.dashboard;
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -104,25 +109,44 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {totalOrdersCount > 0 && (
+        {totalOrdersCount > 0 ? (
+          <div
+            className={`badge-tag ${
+              datasetOrigin === 'api'
+                ? 'success'
+                : datasetOrigin === 'demo'
+                ? 'warning'
+                : 'info'
+            }`}
+            style={{ padding: '6px 12px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+            title={`Active dataset source: ${datasetOrigin}`}
+          >
+            {datasetOrigin === 'api' ? (
+              <Link2 size={14} />
+            ) : datasetOrigin === 'demo' ? (
+              <FlaskConical size={14} />
+            ) : (
+              <FileSpreadsheet size={14} />
+            )}
+            <span>
+              {datasetOrigin === 'api'
+                ? 'Live API'
+                : datasetOrigin === 'demo'
+                ? 'Demo Data'
+                : 'Excel/CSV'}{' '}
+              • {totalOrdersCount.toLocaleString('en-IN')}
+            </span>
+          </div>
+        ) : apiEnabled ? (
           <div
             className="badge-tag info"
-            style={{ padding: '6px 12px', fontSize: 12, display: 'flex', gap: 6 }}
-            title="Active Flipkart dataset loaded"
+            style={{ padding: '6px 12px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+            title="Live API mode active — sync to load orders"
           >
-            <FileSpreadsheet size={14} />
-            <span>{totalOrdersCount.toLocaleString('en-IN')} Active</span>
+            <Link2 size={14} />
+            <span>Live API • Ready to Sync</span>
           </div>
-        )}
-
-        <button
-          className="btn btn-secondary btn-sm"
-          onClick={onResetDemo}
-          title="Reload attached Flipkart sample dataset (1,250 rows)"
-        >
-          <RotateCcw size={13} />
-          <span>Reload Sample</span>
-        </button>
+        ) : null}
 
         <button
           className="icon-btn"
